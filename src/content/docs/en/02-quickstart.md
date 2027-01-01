@@ -1,13 +1,13 @@
 ---
 title: "Quickstart"
-description: "Install copilot-deliver, initialize your project, check readiness with doctor, and understand what init creates."
+description: "Prerequisites, install options, init and doctor, the skills and agents init creates, and how long a delivery takes."
 order: 2
 chapter: quickstart
 ---
 
 # Quickstart
 
-This chapter takes you from an ordinary repository to one ready for the delivery pipeline. You only initialize your project once.
+This chapter takes you from an ordinary repository to one ready for the delivery pipeline: check the environment, choose an install option, run `init` in your project, check readiness with `doctor`, and learn which of the five skills and two agents to use when.
 
 ## Before you start
 
@@ -15,37 +15,41 @@ You need:
 
 - **Node.js 22 or newer** — check with `node --version`.
 - **Git** — check with `git --version`.
+- **An existing `package.json` in your project root** — `init` refuses to run in a directory without one, and it does not create or install your application dependencies.
 
-Your project should already have a `package.json`. `init` refuses to run in a directory that does not contain one.
+Command convention for this chapter and the rest of the guide: **a bare `copilot-deliver ...` means "the CLI invocation available in your install setup."** If you did not install globally, replace it with `npx copilot-deliver ...`, `./node_modules/.bin/copilot-deliver ...`, or `pnpm exec copilot-deliver ...` as shown below.
 
 ## Install one of three ways
 
-Pick the option that matches how you want to use the tool. All three run the same `copilot-deliver` CLI.
+The upstream README lists three options. When npm can resolve the package, they all run the same CLI, but the `doctor` invocation, later CLI commands, and whether hooks can find the CLI differ (see the version note below for v0.1.2's npm status):
 
-| Option | Command | Best for |
-| --- | --- | --- |
-| Run with npx (no install) | `npx copilot-deliver init` | Trying it out or one-off use without adding a dependency |
-| Global install | `npm install -g copilot-deliver` | Using the CLI across many repositories |
-| Project devDependency | `npm install -D copilot-deliver` then `npx copilot-deliver init` | Teams that want a pinned version in the repository |
+| Option | Install / initialize | How to run `doctor` and later commands | Hook availability |
+| --- | --- | --- | --- |
+| Run with npx (no persistent install) | `cd /path/to/your-app`, then `npx copilot-deliver init` | `npx copilot-deliver doctor`; prefix later CLI commands with `npx` | A one-off npx run does not install the CLI into the project or global PATH, so generated hooks may not find it |
+| Global install | `npm install -g copilot-deliver`, then `cd /path/to/your-app` and `copilot-deliver init --yes` | Run `copilot-deliver doctor` and later bare commands directly | Hooks fall back to the global `copilot-deliver`; make sure the VS Code process PATH can find it |
+| Project devDependency | `npm install -D copilot-deliver`, then `npx copilot-deliver init` | `npx copilot-deliver doctor`, or `./node_modules/.bin/copilot-deliver doctor` / your package manager's exec; use the same prefix later | Hooks prefer `./node_modules/.bin/copilot-deliver`, which suits a team-pinned version |
 
-A global install needs no `npx` prefix afterwards:
+### Version note: npm packages versus the demo's pinned git dependency
+
+This guide follows the upstream README's npm options. However, as of v0.1.2, `copilot-deliver` is not published to npm (the demo repository's README says `npx copilot-deliver` cannot resolve it). If `npx` cannot fetch the package or you need an exact commit, install it as a git devDependency like the demo:
 
 ```sh
-npm install -g copilot-deliver
-cd /path/to/your-app
-copilot-deliver init --yes
+pnpm add -D github:Torres7707/copilot-deliver
+# or pin the v0.1.2 commit, as the demo does
+pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
 ```
+
+After installation the binary is at `node_modules/.bin/copilot-deliver`; use `./node_modules/.bin/copilot-deliver init`, `./node_modules/.bin/copilot-deliver doctor`, and the same path (or `pnpm exec copilot-deliver`) for later commands. v0.1.1+ ships a `prepare` script that builds the CLI during install; the demo pins v0.1.2 as a git devDependency and allows its build in `pnpm-workspace.yaml`.
+
+Upstream `main` and the demo's pinned v0.1.2 have no source differences in the CLI's `init`, `doctor`, hooks, or evidence behavior. The main difference is installation and invocation: the demo uses the local binary, while the upstream README shows three npm-based options; the demo's agent/skill and hook assets also point CLI calls at `./node_modules/.bin/copilot-deliver`, which is why the demo docs use that path everywhere.
+
+### Making hooks find the CLI
+
+The generated `.github/hooks/hooks.json` resolves the CLI in this order: `./node_modules/.bin/copilot-deliver` in the project → `pnpm exec copilot-deliver` → `npx --no-install copilot-deliver` → a global `copilot-deliver`. `--no-install` never downloads on demand, so one transient `npx` run is not a persistent install. For real deliveries, prefer a global install, a project devDependency, or a pinned git dependency like the demo.
 
 ## Initialize in place
 
-The recommended flow runs `init` directly inside your project directory:
-
-```sh
-cd /path/to/your-app
-npx copilot-deliver init
-```
-
-`--cwd` defaults to the current directory, so you do not need to pass it. Use it only when you are running the command from somewhere else:
+`--cwd` defaults to the current directory, so run `init` directly inside your project root, for example `npx copilot-deliver init`. Pass `--cwd` only when running the command from somewhere else:
 
 ```sh
 npx copilot-deliver init --cwd /path/to/your-app
@@ -53,47 +57,50 @@ npx copilot-deliver init --cwd /path/to/your-app
 
 Useful `init` options:
 
-- `--dry-run` — preview the planned file actions without writing anything.
-- `--yes` — apply the plan without prompting (handy for scripts and non-interactive shells).
-- `--force` — overwrite existing managed files with fresh templates.
-- `--contract <type>` — choose the contract strategy (`generated-from-schema`, `type-shared`, `manual`, or `none`).
+- `--dry-run` — preview which files would be created or updated without writing anything.
+- `--yes` — apply the plan without prompting (needed in scripts and non-interactive shells).
+- `--force` — **overwrite** existing managed files with fresh templates.
+- `--contract generated-from-schema` — choose the contract strategy (also `type-shared`, `manual`, or `none`).
 - `--json` — print the init result as JSON.
 
 `init` does not install your application dependencies, and it does not overwrite an existing custom `.vscode/settings.json`. When a custom settings file exists, the recommended auto-approve keys are written to `.vscode/settings.copilot-deliver.recommended.json` for you to merge manually.
 
+**`--force` overwrite risk:** it resets managed files—`.copilot-deliver.json`, generated files under `.github/` (agents, skills, prompts, hooks, workflows, CODEOWNERS), `scripts/verify.sh`, `docs/specs/_template.md`, and `docs/feature-map.md`—to fresh templates, so any local customization of hooks, config, or verification scripts is lost. A custom `.vscode/settings.json` is still preserved, but the recommended settings file is refreshed, and `.github/copilot-instructions.md` only refreshes the managed block. Existing feature specs such as the demo's `docs/specs/order-export.md` are not managed files and are not overwritten by `--force`. Commit or back up before using it, and preview with `--dry-run`; plain `init` skips existing managed files instead of overwriting.
+
 ## Check readiness with doctor
 
-After initialization, ask copilot-deliver what is ready:
+Use the invocation that matches your install method:
 
 ```sh
+# global install
 copilot-deliver doctor
+# npx or project devDependency
+npx copilot-deliver doctor
+# demo / pinned git devDependency
+./node_modules/.bin/copilot-deliver doctor
 ```
 
-`doctor` prints one line per check and then a readiness summary for each mode: `vscode-ui`, `vscode-agent`, and `copilot-cli`. Add `--json` if you want the full report in a format another tool can read:
+`doctor` prints one line per check and then a readiness summary for each mode: `vscode-ui`, `vscode-agent`, and `copilot-cli`. Add `--json` for a machine-readable report, for example `npx copilot-deliver doctor --json` (or `copilot-deliver doctor --json` for a global install).
 
-```sh
-copilot-deliver doctor --json
-```
-
-Missing optional CLIs are reported without blocking UI mode. For example, `vscode-ui` can be ready even when the VS Code CLI (`code`) needed by the auto-runner is not on your `PATH`.
+Missing optional CLIs are reported without blocking UI mode. For example, `vscode-ui` can be ready even when the VS Code CLI (`code`) needed by the auto-runner is not on your `PATH`. Note that `doctor`'s hook check only validates the shape of `.github/hooks/hooks.json` and the presence of the UI assets; it does not execute the hook command. With a transient npx install, `vscode-ui` may look ready while the hooks still cannot find the CLI, so keep the CLI available in the project or globally.
 
 ## What init creates
 
-`init` scaffolds configuration, governance hooks, Copilot agent assets, and the verification entry point:
+`init` scaffolds configuration, governance hooks, Copilot agent assets, skills, and the verification entry point:
 
 | Path | Purpose |
 | --- | --- |
-| `.copilot-deliver.json` | Project configuration: protected paths, commands, contract mode, runner settings, evidence settings, waivers |
+| `.copilot-deliver.json` | Project configuration: protected paths, commands, contract mode, runner, evidence, and model settings |
 | `.github/copilot-instructions.md` | Repository guardrails and command summary for Copilot |
 | `.github/instructions/deliver-protected.instructions.md` | Instruction file covering protected paths |
 | `.github/agents/deliver.agent.md` | Orchestrator custom agent for Stages 0–3 |
 | `.github/agents/deliver-verifier.agent.md` | Read-only verifier agent with no pinned model id |
 | `.github/prompts/deliver.prompt.md` | Prompt entry point for older VS Code runtimes |
 | `.github/skills/deliver/SKILL.md` | `/deliver` skill used as a slash command by newer VS Code agent runtimes |
-| `.github/skills/deliver-spec-seams/SKILL.md` | Stage 0 clarification and seam-mapping workflow |
-| `.github/skills/deliver-implement-guard/SKILL.md` | Guarded implementation and 3-round circuit-breaker workflow |
-| `.github/skills/deliver-pr-verifier/SKILL.md` | Read-only PR verification checklist |
-| `.github/hooks/hooks.json` | `preToolUse` guard and silent `stop` hook |
+| `.github/skills/deliver-spec-seams/SKILL.md` | Stage 0 clarification and interface/data/state seam review |
+| `.github/skills/deliver-implement-guard/SKILL.md` | Stage 1–2 guarded implementation and 3-round circuit breaker |
+| `.github/skills/deliver-pr-verifier/SKILL.md` | Stage 3 read-only PR verification checklist |
+| `.github/hooks/hooks.json` | `preToolUse` guard and silent `stop` hook, resolving the CLI local-first |
 | `.vscode/settings.json` | Recommended safe terminal settings (custom files are preserved) |
 | `docs/specs/_template.md` | Starting template for feature specifications |
 | `docs/feature-map.md` | Feature tracking table seeded by init |
@@ -102,13 +109,30 @@ Missing optional CLIs are reported without blocking UI mode. For example, `vscod
 | `.github/CODEOWNERS` | Ownership placeholders for protected paths |
 | `.gitignore` | Adds the `.copilot-deliver/` runtime directory |
 
-Most generated files are managed by copilot-deliver. Treat `.github/hooks/`, `.github/workflows/`, `scripts/verify.sh`, `.copilot-deliver.json`, and `docs/specs/` as protected during a delivery.
+Most generated files are managed by copilot-deliver. Treat `.github/hooks/`, `.github/workflows/`, `scripts/verify.sh`, `.copilot-deliver.json`, and `docs/specs/` as protected during a delivery. `init` does not create `grill-spec`.
+
+### The five skills: when to use each
+
+`init` creates **four** delivery skills; the fifth, `grill-spec`, is provided only by the demo repository.
+
+| Skill | Source | Stage / when to use it | What it produces |
+| --- | --- | --- | --- |
+| `deliver` | Built into `init` (`.github/skills/deliver/SKILL.md`, paired with the `deliver` agent and prompt) | Run `/deliver docs/specs/order-export.md` in VS Code Agent UI to drive Stages 0–3, stop at `Pending read-only verifier`, and hand off | Stage checkpoints, implementation, evidence, and PR; VS Code 1.151+ uses the skill entry, older versions use `.github/prompts/deliver.prompt.md` |
+| `deliver-spec-seams` | Built into `init` | Stage 0: reviews the **already-written** spec for complete AC/UI states/viewports/frozen contract/out-of-scope, maps interfaces, data, and state transitions, and runs a blindspot pass | `clear`, `needs_clarification` (with structured questions), or `contract_conflict`; it does not replace a pre-delivery requirements interview |
+| `deliver-implement-guard` | Built into `init` | Stages 1–2: writes failing tests per AC and confirms the failure reason, then implements minimal slices, runs verification and audit gates, and stops at the breaker | Failing acceptance tests, minimal implementation, stage checkpoints; never edits the frozen spec or existing test assertions |
+| `deliver-pr-verifier` | Built into `init` | Stage 3: read-only verification checklist covering diff scope, working tree, test assertions, per-AC evidence traceability, merge risk, and rollback | Marks ACs lacking evidence `UNVERIFIED` and ends with `APPROVE` or `CHANGES_REQUESTED` |
+| `grill-spec` | **Demo extra only** (`.github/skills/grill-spec/SKILL.md`; not created by `init`) | Before delivery (optional): turns a PM/user request into an approved spec through repo investigation, round-based recommended questions, and two confirmations | A complete draft; writes to `docs/specs/` only after explicit stakeholder approval; does not replace Stage 0. See [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/) |
+
+### How the two agents divide the work
+
+- **`deliver` agent** (`.github/agents/deliver.agent.md`): the Stages 0–3 orchestrator. It runs the workflow from the spec, stops at `Pending read-only verifier`, and hands off. Use it in normal interactive mode in VS Code—**not Autopilot**—and start a fresh chat after enabling `chat.agentHost.handoffs.enabled`. The same-named `deliver` skill is the `/deliver` slash-command entry, while the `deliver` agent carries the handoff configuration; they are not the same thing.
+- **`deliver-verifier` agent** (`.github/agents/deliver-verifier.agent.md`): the independent Stage 3 verifier. It works through the `deliver-pr-verifier` checklist, has only `read` and `search` tools (`strict-tools-list: true`), pins no model id (`model-policy: required`), must run in a fresh session on a different model from the implementer, and returns `APPROVE` or `CHANGES_REQUESTED`. Trigger it through the UI handoff, a fresh verification session, or the headless runner's `runner.verifierModel`—never via a subagent, `Autopilot`, or inline verification in the implementer's session.
 
 ## How long a delivery takes
 
 The table below is an **experience-based estimate**, not a guarantee. Actual time depends heavily on feature size, repository complexity, model choice, and how many ambiguous requirements need clarification.
 
-| Stage | Typical duration | Notes |
+| Stage | Typical duration (estimate) | Notes |
 | --- | --- | --- |
 | Stage 0 — clarification | Minutes | Longer if a blocking ambiguity needs a human answer |
 | Stage 1 — contract + failing tests | Minutes | Grows with the number of UI states and acceptance criteria |
@@ -116,9 +140,9 @@ The table below is an **experience-based estimate**, not a guarantee. Actual tim
 | Stage 3 — evidence + verification | Minutes | Verification is read-only; the verifier reviews the diff and evidence |
 | One complete delivery | Often hours for a first delivery | Subsequent deliveries in the same repository are usually faster |
 
-The two run modes differ mainly in handoff time:
+The two run modes differ mainly in handoff time (also an estimate):
 
-- **VS Code Agent UI** pauses at Stage 0 questions, at a circuit breaker, and at `Pending read-only verifier`, so add the time it takes you to respond, confirm handoffs, and pick a different verifier model.
+- **VS Code Agent UI** pauses at Stage 0 questions, at a circuit breaker, and at `Pending read-only verifier`, so add the time it takes you to answer, confirm handoffs, and check that the verifier model differs from the implementer model.
 - **Local Auto-Runner** handles Stage 0 through Stage 3 automatically and starts the verifier session itself. Human involvement is mostly reviewing the final PR or resolving a blocked run.
 
 ## Choose how to run

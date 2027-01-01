@@ -9,7 +9,7 @@ chapter: verifier-handoff
 
 Every delivery ends Stage 3 with the same safety property: the implementation is reviewed by a **fresh, read-only verifier running on a different model** from the implementer. The handoff is where that property is either preserved or accidentally defeated.
 
-This chapter follows copilot-deliver v0.1.2 (the upstream main branch checked for this guide and the commit pinned by the demo have the same source for these files). Older versions may differ: logic evidence and the stricter spec checks described here are v0.1.2 behavior, and the offline mock run was fixed to complete in v0.1.1. The running example is `docs/specs/order-export.md`. In the demo repository that file already exists and must not be overwritten; its AC-1 through AC-4 are UI criteria checked with Playwright and axe. Any logic criterion used below (for example, a hypothetical rule that a 403 response must not render the summary or export control) is marked as a teaching assumption, not part of the demo's existing spec.
+The running example is `docs/specs/order-export.md`. In the demo repository that file already exists and must not be overwritten; its AC-1 through AC-4 are existing UI criteria checked with Playwright and axe, including the 403 and 500 states where the summary and export control are not rendered. The logic-evidence example below uses a separate new spec for a pure function and is explicitly for a new project, not a change to the demo spec.
 
 ## Why implementation stops at `Pending read-only verifier`
 
@@ -45,7 +45,7 @@ In headless mode the runner performs the handoff itself:
 
 Only the `vscode-agent` driver runs the profile check, and it runs inside Stage 3 before verification (not before Stage 0). It requires `.github/agents/deliver-verifier.agent.md` in the worktree, rejects it if it differs from the base ref, validates the YAML frontmatter (`strict-tools-list: true`, `model-policy: required`), allows only `read` and `search` in `tools`, and rejects a pinned `model` equal to the implementer model. The `copilot-cli` and `mock` drivers skip this profile check; `copilot-cli` receives `--deny-tool` flags for write and shell tools, while `mock` is only a simulation.
 
-Before and after the verifier call, the runner snapshots worktree status, ignored files, and content hashes. The handshake directories `.copilot-deliver/stages/`, `.copilot-deliver/signals/`, `.copilot-deliver/state/`, `.copilot-deliver/logs/`, and `.copilot-deliver/hooks/` are excluded so the runner's own coordination files do not trip the comparison. Everything else is included—including `.copilot-deliver/evidence/` and tracked or ignored files—and any change by the verifier raises `TrustBoundaryError` instead of accepting the result.
+Before and after the verifier call, the runner snapshots the worktree's git status entries, ignored-file list, and the content hashes of those paths. The handshake directories `.copilot-deliver/stages/`, `.copilot-deliver/signals/`, `.copilot-deliver/state/`, `.copilot-deliver/logs/`, and `.copilot-deliver/hooks/` are excluded so the runner's own coordination files do not trip the comparison. Other changed or ignored paths in those lists—including `.copilot-deliver/evidence/` when present—are compared, and any difference raises `TrustBoundaryError` instead of accepting the result. This is a snapshot of status, changes, and ignored files, not a full filesystem monitor.
 
 As in Chapter 05, remember that the default `vscode-agent` driver sends `code chat -m deliver-verifier` (mode/agent, not model) and does not pass the configured model as a CLI flag. The configured pair is validated and recorded in the PR body, but that alone does not prove the model switched. Confirm the actual model in the VS Code chat used for the run, or use `--driver copilot-cli`, which passes `--model` explicitly.
 
@@ -65,9 +65,35 @@ A criterion without concrete passing test or artifact evidence is marked `UNVERI
 
 ## Evidence and its integrity check
 
-Evidence mode comes from the frozen spec. A `ui` criterion (the default) needs a passing Playwright test, screenshots with recorded SHA-256 hashes (the demo runs desktop 1440x900 and mobile 390x844), and zero axe violations. A `logic` criterion—declared with `[logic] [sources: ...]`, see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/) — needs a passing unit/component test whose full title contains `AC-n`, plus a coverage report meeting the configured line and branch thresholds. The demo's existing `order-export.md` is UI-only; a hypothetical logic criterion such as the 403 rule would also need unit report/coverage settings under `evidence.unit` and a test that actually asserts the 403 behavior.
+Evidence mode comes from the frozen spec. A `ui` criterion (the default) needs a passing Playwright test, screenshots with recorded SHA-256 hashes (the demo runs desktop 1440x900 and mobile 390x844), and zero axe violations. The demo's `docs/specs/order-export.md` is exactly this kind of UI-only spec, with no logic criteria.
 
-Run evidence generation after the tests and gates, before the handoff:
+A `logic` criterion is declared with `[logic] [sources: ...]` (see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/)) and needs a passing unit test whose full title contains `AC-n`, plus a coverage report meeting the configured line and branch thresholds. The following is a **new-project** example only; do not add it to the demo's `order-export.md` or overwrite that file. Suppose a new project has `docs/specs/amount-rounding.md` with an AC such as `- **AC-1** [logic] [sources: src/money.ts]: Amounts in cents round half-up to two decimals.`, a unit test whose full title contains `AC-1`, and this `evidence.unit` configuration:
+
+```json
+{
+  "evidence": {
+    "unit": {
+      "runner": "vitest",
+      "reportFormat": "jest-json",
+      "reportCommand": "vitest run --reporter=json --outputFile=.copilot-deliver/unit-results.json --coverage --coverage.reporter=json-summary --coverage.reportsDirectory=.copilot-deliver/coverage",
+      "reportPath": ".copilot-deliver/unit-results.json",
+      "coverageFormat": "istanbul-json-summary",
+      "coverageReportPath": ".copilot-deliver/coverage/coverage-summary.json",
+      "coverageThresholds": { "lines": 80, "branches": 75 }
+    }
+  }
+}
+```
+
+Run the configured `evidence.unit.reportCommand` first so both files exist, then point the evidence command at them (`reportPath` and `coverageReportPath` resolve to the same two files):
+
+```sh
+copilot-deliver evidence --spec docs/specs/amount-rounding.md \
+  --test-report .copilot-deliver/unit-results.json \
+  --coverage-report .copilot-deliver/coverage/coverage-summary.json
+```
+
+For the demo's UI evidence (and for any spec), run evidence generation after the tests and gates, before the handoff:
 
 ```sh
 copilot-deliver evidence --spec docs/specs/order-export.md
@@ -99,7 +125,7 @@ Do not hand-edit `evidence.json` to fix the SHA. Regenerate it from the real rep
 ### In VS Code Agent UI
 
 1. **Discover the failure:** read the verifier's verdict line and findings. Look for `UNVERIFIED` acceptance criteria and `blocker` findings in the evidence table.
-2. **Return to the implementation session** (the `deliver` agent session for the same spec). Address each finding: add or fix tests, fix production code, regenerate evidence, and re-run the gates and evidence check.
+2. **Return to the implementation session** (the `deliver` agent session for the same spec). Address each finding: add or fix tests and production code, then re-run the gates and check their reports. Commit the fix, regenerate evidence on the final commit, and run `copilot-deliver evidence --check --spec docs/specs/order-export.md` before handing off again.
 3. **Hand off again to a fresh verifier session** on a different model. Do not continue in the old verifier chat, and do not ask the implementer to approve its own fix.
 
 ### In the Local Auto-Runner
@@ -127,7 +153,7 @@ That script runs the native `copilot-deliver audit --bootstrap --json` and appli
 
 ## Counterexample: one `UNVERIFIED` AC is enough
 
-Assume the hypothetical order-export delivery has a summary bar and a client-side CSV export built on `GET /api/orders`, the implementer has run Stage 3 evidence generation, but the verifier finds no screenshot or download artifact bound to AC-2 in the manifest and marks AC-2 `UNVERIFIED`. The verifier's report could look like this:
+For this walkthrough, assume the order-export delivery has a summary bar and a client-side CSV export built on `GET /api/orders`. Playwright passes for every UI AC, the gates pass, and the evidence step passes mechanically: AC-2 even has desktop and mobile screenshots and zero axe violations. But when the independent verifier opens the test bound to AC-2, the assertions only check that the "Export CSV" button exists and is enabled; they never trigger a download or check the `orders.csv` rows. The verifier marks AC-2 `UNVERIFIED` and reports:
 
 ```markdown
 Verdict: CHANGES_REQUESTED
@@ -135,25 +161,25 @@ Verdict: CHANGES_REQUESTED
 | AC | Test | Screenshot | Status | Notes |
 | --- | --- | --- | --- | --- |
 | AC-1 | AC-1 summary bar shows visible totals | ac1-summary-desktop.png, ac1-summary-mobile.png | VERIFIED | 0 axe violations |
-| AC-2 | AC-2 export downloads visible orders | (none) | UNVERIFIED | no screenshot or download artifact bound to AC-2 in evidence.json |
+| AC-2 | AC-2 export downloads visible orders | ac2-export-desktop.png, ac2-export-mobile.png | UNVERIFIED | assertions only check the button exists and is enabled; CSV contents and visible rows are not asserted |
 | AC-3 | AC-3 CSV quoting handles commas and newlines | ac3-quoting.png | VERIFIED | 0 axe violations |
 | AC-4 | AC-4 export disabled when no rows are visible | ac4-empty.png | VERIFIED | 0 axe violations |
 
 Findings:
-- blocker: AC-2 has no concrete artifact evidence; the E2E test only checks that the button exists (tests/e2e/order-export.spec.ts:22, src/components/ExportButton.tsx:14).
-- major: the download flow is not asserted in any Playwright test.
+- blocker: AC-2 assertions do not verify the CSV download contents or that the exported rows match the visible orders (tests/e2e/order-export.spec.ts:22, src/components/ExportButton.tsx:14).
+- major: the download flow has no behavioral test.
 
 Merge danger: MEDIUM - client-side export only, no schema or data migration; rollback by reverting the delivery commit or closing the PR.
 
 Summary (at most 5 bullets):
 - Adds a summary bar above the order list using GET /api/orders.
 - Adds client-side CSV export of currently visible rows.
-- AC-2 lacks a bound screenshot and download assertion; marked UNVERIFIED.
+- Screenshots and axe pass mechanically, but AC-2 assertions only check the button; marked UNVERIFIED.
 - Scope stays inside the spec; no contract or schema changes.
-- Needs new evidence and a fresh verifier pass before merge.
+- Needs assertions on the downloaded CSV content and a fresh verifier pass before merge.
 ```
 
-Because AC-2 is `UNVERIFIED`, the verdict must be `CHANGES_REQUESTED`, even though `verify` and `audit` passed and the app may work manually. The fix is to have the implementer add the missing assertion and artifact, regenerate evidence on the final commit, run `--check`, and hand off again. Do not tell the read-only verifier to run shell commands to prove it.
+Because the independent review marks AC-2 `UNVERIFIED`, the verdict must be `CHANGES_REQUESTED` even though the gates and the mechanical evidence checks passed and the app may work manually. The fix is to have the implementer strengthen the test to assert the downloaded `orders.csv` content and visible rows, re-run the gates, commit, regenerate evidence on the final commit, run `--check`, and hand off again. Do not tell the read-only verifier to run shell commands to prove it.
 
 ## The cost of manual handoff vs. automation
 

@@ -9,9 +9,9 @@ chapter: auto-runner
 
 The local auto-runner executes Stages 0–3 from the command line. It creates an isolated worktree, runs the pipeline with a configured driver, starts a fresh read-only verifier session for Stage 3, and opens a pull request when verification passes.
 
-The examples below assume `copilot-deliver` is already available on your `PATH`. If you are using `npx` without a global install, see [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the prefix. This chapter follows the behavior of copilot-deliver v0.1.2 (the upstream main branch checked for this guide and the commit pinned by the demo have the same source for these files). Older versions may differ: for example, the offline mock run was fixed to complete in v0.1.1, and logic-evidence support and related config checks arrived in v0.1.2.
+The examples below assume `copilot-deliver` is already available on your `PATH`. If you are using `npx` without a global install, see [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the prefix. The behavior described here matches copilot-deliver v0.1.2; older versions may differ.
 
-The running example is `docs/specs/order-export.md`. In the demo repository that file already exists, so do not overwrite it; its AC-1 through AC-4 are UI evidence criteria backed by Playwright and axe. Any logic criterion we suppose for a teaching scenario (for example, a 403 response must not render the summary or export control) is clearly marked as hypothetical and is not part of the demo's existing file.
+The running example is `docs/specs/order-export.md`. In the demo repository that file already exists, so do not overwrite it; its AC-1 through AC-4 are existing UI criteria backed by Playwright and axe, including the 403 and 500 states where the summary and export control are not rendered. The logic-evidence example in Chapter 06 uses a separate new spec for a pure function and is explicitly for a new project.
 
 ## Configure two distinct models first
 
@@ -40,18 +40,38 @@ If you use the default `vscode-agent` driver, confirm the real model in the VS C
 
 ## Run a spec or an issue
 
+`run` accepts a spec path or an issue number. Quote the issue reference (`'#42'`): in POSIX shells such as `sh`, `zsh`, and `bash`, an unquoted `#` starts a comment, so `copilot-deliver run #42` would leave the CLI without its issue argument.
+
+Real runs need the `gh` CLI installed and authenticated (`gh auth status` must exit 0), including local spec deliveries, because the runner pushes the `deliver/` branch and opens the pull request through `gh`. Issue runs also use `gh` to read issues and post clarification comments. The repository needs an `origin` remote and push permission. The `mock` driver uses an offline GitHub client instead: it does not push, comment, or create a real PR, but it still enforces the two-model check.
+
+### What watch actually polls
+
+Each `watch` cycle checks **both** sources; `--label` does not turn the local scan off:
+
+- **GitHub issues:** open issues carrying the configured label (`--label`, or `runner.issueLabel` when the flag is omitted, usually `ready-for-ai`). This source is polled only when `gh auth status` succeeds.
+- **Local specs directory:** Markdown files directly inside `--specs-dir` (default `docs/specs`), except `_template.md`. File names are matched case-insensitively for `.md`, and subdirectories are not scanned.
+
+An item is skipped when its run state is `succeeded`, `blocked`, `running`, or `awaiting_clarification`. With `--once` watch runs one cycle and exits; otherwise it sleeps for `runner.pollIntervalSeconds` (default 60) or `--interval` seconds. A watch cycle is a headless run, so it requires the two explicit distinct models even when the queue is empty. `watch` exits 0 only if every processed run returned `ok: true`; a blocked run makes it exit 1, while `awaiting_clarification` is `ok: true` and still needs you to read the status in the output or `--json` report. If you only want one source, point `--specs-dir` at an empty directory to skip local specs.
+
+### Commands to start a delivery
+
+Deliver a local spec file (with `--json` output):
+
 ```sh
-# Deliver a local spec file
-copilot-deliver run docs/specs/order-export.md
-
-# Deliver a GitHub issue with the optional Copilot CLI driver (quote the issue reference)
-copilot-deliver run '#42' --driver copilot-cli
-
-# Poll the two watch sources once and exit
-copilot-deliver watch --once --label ready-for-ai
+copilot-deliver run docs/specs/order-export.md --json
 ```
 
-`run` accepts a spec path or an issue number. Quote the issue reference (`'#42'`): in POSIX shells such as `sh`, `zsh`, and `bash`, an unquoted `#` starts a comment, so `copilot-deliver run #42` would leave the CLI without its issue argument.
+Deliver a GitHub Issue with the optional Copilot CLI driver:
+
+```sh
+copilot-deliver run '#42' --driver copilot-cli
+```
+
+Poll both watch sources once and exit:
+
+```sh
+copilot-deliver watch --once --label ready-for-ai
+```
 
 Common options:
 
@@ -62,19 +82,6 @@ Common options:
 
 `cli` is accepted as an alias for `copilot-cli`. Run `copilot-deliver doctor` to see which drivers are ready on your machine; missing optional CLIs are reported without blocking UI mode.
 
-### What watch actually polls
-
-Each `watch` cycle checks **both** sources; `--label` does not turn the local scan off:
-
-- **GitHub issues:** open issues carrying the configured label (`--label`, or `runner.issueLabel` when the flag is omitted, usually `ready-for-ai`). This source is polled only when `gh auth status` succeeds.
-- **Local specs directory:** Markdown files directly inside `--specs-dir` (default `docs/specs`), except `_template.md`. File names are matched case-insensitively for `.md`, and subdirectories are not scanned.
-
-An item is skipped when its run state is `succeeded`, `blocked`, `running`, or `awaiting_clarification`. With `--once` watch runs one cycle and exits; otherwise it sleeps for `runner.pollIntervalSeconds` (default 60) or `--interval` seconds. A watch cycle is a headless run, so it requires the two explicit distinct models even when the queue is empty. `watch` exits 0 only if every processed run returned `ok: true`; a blocked run makes it exit 1, while `awaiting_clarification` is `ok: true` and still needs you to read the status in the output or `--json` report. If you only want one source, point the other out of the way: for example, pass `--specs-dir` to an empty directory to avoid local specs, or leave issue polling idle by not being authenticated to `gh`.
-
-### Prerequisites for GitHub runs
-
-Real GitHub runs need the `gh` CLI installed and authenticated (`gh auth status` must exit 0). `gh` is used to read issues, post clarification comments, and create pull requests. The repository also needs an `origin` remote and push permission, because the runner pushes the `deliver/` branch and creates the PR through `gh`. If `gh` is not authenticated, `watch` silently skips issue polling and issue auto-resume, but still scans local specs. The `mock` driver uses an offline GitHub client instead: it creates no real push, comment, or pull request (and still enforces the model check).
-
 ## Clarify, reply, and resume
 
 If Stage 0 reports `needs_clarification`, the run pauses with status `awaiting_clarification`. `run --json` prints a JSON report whose `state.runId` identifies the run and whose `state.questions` lists the questions; for a local spec the same questions are also written to `.copilot-deliver/state/<runId>-questions.md`. For an issue run, the questions are posted as an issue comment.
@@ -82,20 +89,20 @@ If Stage 0 reports `needs_clarification`, the run pauses with status `awaiting_c
 Resume a local spec run from the CLI after answering. The run id below is an illustrative value; copy the real one from the output or state file:
 
 ```sh
-copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2c3 --answer "Export all orders matching the active filters, up to 5000 rows; reuse the client-side visible orders from GET /api/orders."
+copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2c3 --answer "Export exactly the orders currently visible after filtering, in the order they are displayed; generate the CSV on the client."
 ```
 
 Resuming re-opens the saved state, records the answer, and re-enters Stage 0 with the prior questions, so Stage 0 can still ask a follow-up instead of accepting a vague answer. For an issue run, either reply in the issue or resume by hand with the same pattern:
 
 ```sh
-copilot-deliver run '#42' --resume issue-42-order-export-m3x9k2-a1b2c3 --answer "Up to 5000 rows, matching the current filter result."
+copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3x9k2-a1b2c3 --answer "Export exactly the orders currently visible after filtering, in display order."
 ```
 
 For issue-based runs, `watch` auto-resumes an awaiting issue only after an authorized human reply appears after the question comment. By default the only authorized author is the issue author. If `runner.allowedAnswerAuthors` is configured and non-empty, that list **replaces** the default: only users on the list may answer, and the issue author is not automatically included unless listed. Author matching trims whitespace and ignores case. Local spec runs that await clarification are skipped by `watch`; they are not auto-resumed from comments, so answer them with the CLI `--resume --answer` form above.
 
 ## What --dry-run does and does not do
 
-`copilot-deliver run docs/specs/order-export.md --dry-run` skips creating a worktree, commits, pushes, issue comments, and pull-request creation. It is **not** a zero-side-effect preview: it still invokes Stage 0 for the current repository (not an isolated worktree) using `runner.implementerModel`, still validates the model configuration, and still resolves issue input through `gh` when the input is an issue. Stage 0 can write diagnostic logs under `.copilot-deliver/logs/`, leave hook or checkpoint signals, and call whatever the driver or agent uses externally. Use it to check wiring and Stage 0 behavior, not as a guarantee that the repository was untouched.
+`copilot-deliver run docs/specs/order-export.md --dry-run` skips creating a worktree, commits, pushes, issue comments, and pull-request creation. It is **not** a zero-side-effect preview: it still invokes Stage 0 for the current repository (not an isolated worktree) with the configured implementer settings, still validates the model pair, and still resolves issue input through `gh` when the input is an issue. On the default `vscode-agent` driver the configured model name is not sent as a CLI flag, so dry-run does not prove which VS Code model is actually selected either. Stage 0 can write diagnostic logs under `.copilot-deliver/logs/`, leave hook or checkpoint signals, and call whatever the driver or agent uses externally. Use it to check wiring and Stage 0 behavior, not as a guarantee that the repository was untouched.
 
 ## Isolated worktrees and local state
 
@@ -122,7 +129,7 @@ The driver controls how stage prompts are sent to the agent.
 | `copilot-cli` | Runs stages through the Copilot CLI and passes `--model` explicitly | `copilot` CLI installed |
 | `mock` | Offline simulated delivery for testing; no real agent or push | None |
 
-The default `vscode-agent` path relies on `code chat`; as noted above, the model configuration is checked but not passed as a CLI model flag. Use `doctor` to check readiness. The mock driver still requires the two model fields to be set and distinct; it does not push or open a real PR.
+The default `vscode-agent` path relies on `code chat`; as noted above, the model configuration is checked but not passed as a CLI model flag. Use `doctor` to check readiness. The mock driver still requires the two model fields to be set and distinct, does not push or open a real PR, and completes a full offline run.
 
 ## What happens at the end of a run
 

@@ -9,9 +9,9 @@ chapter: auto-runner
 
 不想一直守在 VS Code 里点按钮？那就用本地自动 Runner。它从命令行自动跑完 Stage 0–3：建一个隔离 worktree、按配置的 driver 跑流水线、到 Stage 3 再起一个全新的只读验证会话，验证通过后开 PR。
 
-下面的例子都假定 `copilot-deliver` 已经在你的 `PATH` 上。如果你是零安装用 `npx` 跑，前缀写法看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)。本章按 copilot-deliver v0.1.2 的行为核对（这次核对的上游 main 和 demo 锁定的提交在这些文件上源码一致）。更早的版本可能不一样：比如 mock 离线运行在 v0.1.1 才修到能完整跑完，logic 证据支持及相关配置检查是 v0.1.2 才有的。
+下面的例子都假定 `copilot-deliver` 已经在你的 `PATH` 上。如果你是零安装用 `npx` 跑，前缀写法看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)。这里描述的行为对应 copilot-deliver v0.1.2，更早的版本可能不一样。
 
-贯穿本章的例子是 `docs/specs/order-export.md`。在 demo 仓库里这个文件已经存在，**不要覆盖它**；它现有的 AC-1 到 AC-4 都是靠 Playwright 和 axe 证明的 UI 证据。后面教学里假设出来的 logic 验收条件（比如「403 时不渲染汇总和导出」）都会明确标成假设情境，不属于 demo 现有文件。
+贯穿本章的例子是 `docs/specs/order-export.md`。在 demo 仓库里这个文件已经存在，**不要覆盖它**；它现有的 AC-1 到 AC-4 是靠 Playwright 和 axe 证明的现有 UI 验收条件，其中也包含 403 和 500 状态下不渲染汇总栏和导出入口。第 6 章的 logic 证据示例用的是另一份新 spec 里的纯函数，并且明确只面向新项目。
 
 ## 先把两个不同的模型配好
 
@@ -42,18 +42,38 @@ copilot-deliver 不内置默认模型 ID，因为每个人、每个提供商、�
 
 ## 跑一个 spec 或一个 Issue
 
+`run` 可以接 spec 路径或 Issue 编号。Issue 编号要加引号写成 `'#42'`：在 POSIX shell（`sh`、`zsh`、`bash`）里，不加引号的 `#` 会被当成注释，`copilot-deliver run #42` 会让 CLI 根本收不到 Issue 参数。
+
+真实运行需要装好并登录 `gh` CLI（`gh auth status` 退出码为 0），本地 spec 交付也一样，因为 Runner 会推送 `deliver/` 分支并通过 `gh` 开 PR。Issue 运行还会用 `gh` 读 Issue、发澄清评论。仓库需要有 `origin` 远端和推送权限。`mock` 驱动换成了离线的 GitHub 客户端：不会真实推送、评论或开 PR，但模型检查照样执行。
+
+### watch 到底盯哪两个来源
+
+每一轮 `watch` 都会同时看**两个来源**，加了 `--label` 也不会关掉本地扫描：
+
+- **GitHub Issue**：带配置标签的 open Issue（传了 `--label` 就用它，没传就取 `runner.issueLabel`，默认一般是 `ready-for-ai`）。只有 `gh auth status` 成功时才会轮询这个来源。
+- **本地 specs 目录**：`--specs-dir` 指定目录（默认 `docs/specs`）**直接**放在里面的 Markdown 文件，排除 `_template.md`。`.md` 扩展名匹配不区分大小写，不递归扫子目录。
+
+运行状态已经是 `succeeded`、`blocked`、`running` 或 `awaiting_clarification` 的条目会被跳过。加 `--once` 就只跑一轮然后退出；不加则每轮之间按 `runner.pollIntervalSeconds`（默认 60 秒）或 `--interval` 指定的秒数等待。一次 watch 轮询也算无头运行，所以队列为空时同样要求两个显式且不同的模型。只有每一轮处理过的运行都返回 `ok: true`，`watch` 才退出 0；有阻塞的运行会退出 1，而 `awaiting_clarification` 本身是 `ok: true`，仍要读输出或 `--json` 报告里的 status 才分得清。只想盯一个来源的话，把 `--specs-dir` 指到空目录来跳过本地 spec。
+
+### 发起交付的三条命令
+
+交付本地 spec 文件（加 `--json` 输出）：
+
 ```sh
-# 交付本地 spec 文件
-copilot-deliver run docs/specs/order-export.md
-
-# 用可选的 Copilot CLI 驱动交付 GitHub Issue（记得给 Issue 编号加引号）
-copilot-deliver run '#42' --driver copilot-cli
-
-# 把 watch 的两种来源各轮询一轮就退出
-copilot-deliver watch --once --label ready-for-ai
+copilot-deliver run docs/specs/order-export.md --json
 ```
 
-`run` 可以接 spec 路径或 Issue 编号。Issue 编号要加引号写成 `'#42'`：在 POSIX shell（`sh`、`zsh`、`bash`）里，不加引号的 `#` 会被当成注释，`copilot-deliver run #42` 会让 CLI 根本收不到 Issue 参数。
+用可选的 Copilot CLI 驱动交付 GitHub Issue：
+
+```sh
+copilot-deliver run '#42' --driver copilot-cli
+```
+
+把 watch 的两种来源各轮询一轮就退出：
+
+```sh
+copilot-deliver watch --once --label ready-for-ai
+```
 
 常用选项：
 
@@ -64,19 +84,6 @@ copilot-deliver watch --once --label ready-for-ai
 
 `cli` 是 `copilot-cli` 的别名。想看在当前机器上哪个驱动就绪，跑 `copilot-deliver doctor`；缺可选 CLI 不会阻塞 UI 模式。
 
-### watch 到底盯哪两个来源
-
-每一轮 `watch` 都会同时看**两个来源**，加了 `--label` 也不会关掉本地扫描：
-
-- **GitHub Issue**：带配置标签的 open Issue（传了 `--label` 就用它，没传就取 `runner.issueLabel`，默认一般是 `ready-for-ai`）。只有 `gh auth status` 成功时才会轮询这个来源。
-- **本地 specs 目录**：`--specs-dir` 指定目录（默认 `docs/specs`）**直接**放在里面的 Markdown 文件，排除 `_template.md`。`.md` 扩展名匹配不区分大小写，不递归扫子目录。
-
-运行状态已经是 `succeeded`、`blocked`、`running` 或 `awaiting_clarification` 的条目会被跳过。加 `--once` 就只跑一轮然后退出；不加则每轮之间按 `runner.pollIntervalSeconds`（默认 60 秒）或 `--interval` 指定的秒数等待。一次 watch 轮询也算无头运行，所以队列为空时同样要求两个显式且不同的模型。只有每一轮处理过的运行都返回 `ok: true`，`watch` 才退出 0；有阻塞的运行会退出 1，而 `awaiting_clarification` 本身是 `ok: true`，仍要读输出或 `--json` 报告里的 status 才分得清。只想盯一个来源的话，把另一个挪开：比如把 `--specs-dir` 指到空目录来排除本地 spec，或者不登录 `gh` 让 Issue 轮询保持空闲。
-
-### 走 GitHub 时要准备什么
-
-真实的 GitHub 运行需要装好并登录 `gh` CLI（`gh auth status` 退出码为 0）。读 Issue、发澄清评论、开 PR 都靠 `gh`；仓库还要有 `origin` 远端和推送权限，因为 Runner 会推送 `deliver/` 分支并通过 `gh` 开 PR。如果 `gh` 没登录，`watch` 会静默跳过 Issue 轮询和 Issue 自动恢复，但本地 spec 扫描照常进行。`mock` 驱动换成了离线的 GitHub 客户端：不会真实推送、评论或开 PR，但模型检查照样执行。
-
 ## 澄清、回复与恢复
 
 如果 Stage 0 报 `needs_clarification`，运行会暂停在 `awaiting_clarification`。`run --json` 会打印一份 JSON 报告，里面的 `state.runId` 就是运行编号，`state.questions` 列出问题；本地 spec 的问题还会写到 `.copilot-deliver/state/<runId>-questions.md`。Issue 运行则把问题发成一条 Issue 评论。
@@ -84,20 +91,20 @@ copilot-deliver watch --once --label ready-for-ai
 回答完本地 spec 的问题后，用 CLI 恢复。下面的运行编号是示意值，实际请从输出或状态文件里复制：
 
 ```sh
-copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2c3 --answer "导出全部符合当前筛选条件的订单，最多 5000 行；复用 GET /api/orders 返回的当前可见订单。"
+copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2c3 --answer "按当前筛选条件导出当前可见订单，顺序和页面显示一致；CSV 在客户端生成。"
 ```
 
 恢复会重新打开保存的状态、记下这次回答，然后带着之前的问题重新进入 Stage 0，所以 Stage 0 仍可能继续追问，而不是含糊回答就放行。Issue 运行可以在 Issue 里回复，也可以手动这样恢复：
 
 ```sh
-copilot-deliver run '#42' --resume issue-42-order-export-m3x9k2-a1b2c3 --answer "最多 5000 行，按当前筛选结果导出。"
+copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3x9k2-a1b2c3 --answer "按当前筛选条件导出当前可见订单，顺序和页面显示一致。"
 ```
 
 对于 Issue 触发的运行，`watch` 只有在问题评论之后出现了有权限的人类回复时才会自动恢复。默认只有 Issue 作者有权限；一旦配置了非空的 `runner.allowedAnswerAuthors`，这份名单就会**替代**默认作者，只有名单里的人能回答，Issue 作者除非也在名单里，否则同样不算数。作者匹配会去掉首尾空白并忽略大小写。本地 spec 的等澄清运行会被 `watch` 跳过，不会从评论自动恢复，所以要用上面的 CLI `--resume --answer` 方式回答。
 
 ## --dry-run 做什么、不做什么
 
-`copilot-deliver run docs/specs/order-export.md --dry-run` 会跳过创建 worktree、提交、推送、Issue 评论和创建 PR。但它**不是**完全无副作用的预览：它仍会在**当前仓库**（不是隔离 worktree）里用 `runner.implementerModel` 调一次 Stage 0，仍会校验模型配置，输入是 Issue 时也仍会通过 `gh` 解析 Issue。Stage 0 可能在 `.copilot-deliver/logs/` 写诊断日志，可能留下钩子或 checkpoint 回执，也可能触发 driver 或 agent 去调用外部服务。把它用来检查接线和 Stage 0 行为，别当成「仓库肯定没被动过」的保证。
+`copilot-deliver run docs/specs/order-export.md --dry-run` 会跳过创建 worktree、提交、推送、Issue 评论和创建 PR。但它**不是**完全无副作用的预览：它仍会在**当前仓库**（不是隔离 worktree）里用配置里的实现者设置调一次 Stage 0，仍会校验模型配置，输入是 Issue 时也仍会通过 `gh` 解析 Issue。默认的 `vscode-agent` 驱动不会把配置的模型名作为 CLI 参数传下去，所以 dry-run 也不能证明 VS Code 里实际选的是哪个模型。Stage 0 可能在 `.copilot-deliver/logs/` 写诊断日志，可能留下钩子或 checkpoint 回执，也可能触发 driver 或 agent 去调用外部服务。把它用来检查接线和 Stage 0 行为，别当成「仓库肯定没被动过」的保证。
 
 ## 隔离 worktree 与本地状态
 
@@ -124,7 +131,7 @@ copilot-deliver run '#42' --resume issue-42-order-export-m3x9k2-a1b2c3 --answer 
 | `copilot-cli` | 通过 Copilot CLI 跑各阶段，并显式传 `--model` | 装了 `copilot` CLI |
 | `mock` | 离线模拟交付，用于测试；不调真实 agent，不真实推送 | 无 |
 
-默认的 `vscode-agent` 靠 `code chat`，前面说过：模型配置会被校验，但不会作为 CLI 模型参数传下去。是否就绪用 `doctor` 看。mock 驱动仍然要求两个模型字段都配好且不同，也不会真实推送或开 PR。
+默认的 `vscode-agent` 靠 `code chat`，前面说过：模型配置会被校验，但不会作为 CLI 模型参数传下去。是否就绪用 `doctor` 看。mock 驱动仍然要求两个模型字段都配好且不同，不会真实推送或开 PR，也能完整跑完一次离线交付。
 
 ## 跑完会发生什么
 

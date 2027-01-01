@@ -9,7 +9,7 @@ chapter: verifier-handoff
 
 每次交付到 Stage 3 都会守同一条安全底线：实现由一个**全新、只读、跑在不同模型上的验证者（verifier）**来审。交接这一步做对了，这条底线就在；做错了，它就被悄悄拆掉了。
 
-本章按 copilot-deliver v0.1.2 核对（这次核对的上游 main 和 demo 锁定的提交在这些文件上源码一致）。更早的版本可能不一样：这里的 logic 证据和更严格的 spec 检查是 v0.1.2 的行为，mock 离线运行在 v0.1.1 才修到能完整跑完。贯穿例子还是 `docs/specs/order-export.md`。demo 仓库里这个文件已经存在，**不要覆盖**；它现有的 AC-1 到 AC-4 都是靠 Playwright 和 axe 检查的 UI 验收条件。下面用到的 logic 验收条件（比如假设一条「403 时不渲染汇总和导出」）都会标明是教学假设，不属于 demo 现有 spec。
+贯穿例子还是 `docs/specs/order-export.md`。demo 仓库里这个文件已经存在，**不要覆盖**；它现有的 AC-1 到 AC-4 是靠 Playwright 和 axe 检查的现有 UI 验收条件，其中也包含 403 和 500 状态下不渲染汇总栏和导出入口。下面的 logic 证据示例用的是另一份新 spec 里的纯函数，明确只面向新项目，不是改 demo 的 spec。
 
 ## 为什么要停在 `Pending read-only verifier`
 
@@ -45,7 +45,7 @@ chapter: verifier-handoff
 
 只有 `vscode-agent` 驱动会跑 profile 校验，而且是在 Stage 3 里、调验证者之前（不是 Stage 0 之前）。它会检查 worktree 里的 `.github/agents/deliver-verifier.agent.md`：文件存在、和基线一致（不一致就拒绝），YAML frontmatter 必须有 `strict-tools-list: true` 和 `model-policy: required`，`tools` 只允许 `read` 和 `search`，如果写了 `model` 就不能和实现者模型相同。`copilot-cli` 和 `mock` 不走这项 profile 检查；`copilot-cli` 通过 `--deny-tool` 禁用写入和 shell 工具，`mock` 只是模拟。
 
-调验证者前后，Runner 会给 worktree 的状态、忽略文件和内容哈希做快照。握手目录 `.copilot-deliver/stages/`、`.copilot-deliver/signals/`、`.copilot-deliver/state/`、`.copilot-deliver/logs/` 和 `.copilot-deliver/hooks/` 会被排除，免得 Runner 自己的协调文件触发误报。其他内容都算在内——包括 `.copilot-deliver/evidence/` 和受版本控制或被忽略的文件——验证者只要改了任何一处，Runner 就抛 `TrustBoundaryError`，而不是接受结果。
+调验证者前后，Runner 会对 worktree 的 git 状态条目、忽略文件列表和这些路径的内容哈希做快照。握手目录 `.copilot-deliver/stages/`、`.copilot-deliver/signals/`、`.copilot-deliver/state/`、`.copilot-deliver/logs/` 和 `.copilot-deliver/hooks/` 会被排除，免得 Runner 自己的协调文件触发误报。列表里其他变更或 ignored 文件（包括出现的 `.copilot-deliver/evidence/`）会参与比较，有差异就抛 `TrustBoundaryError`，而不是接受结果。这是对状态、变更和 ignored 文件的快照，不是监控整个文件系统。
 
 和第 5 章一样要记住：默认的 `vscode-agent` 驱动发的是 `code chat -m deliver-verifier`（`-m` 是模式/agent 名，不是模型），不会把配置的模型作为 CLI 参数传下去。配置里的两个模型会被校验并写进 PR 正文，但这本身不能证明实际切换了模型。请在这次运行使用的 VS Code 聊天里确认实际模型，或者改用会把 `--model` 显式传下去的 `--driver copilot-cli`。
 
@@ -65,9 +65,35 @@ chapter: verifier-handoff
 
 ## 证据从哪里来、怎么核验
 
-证据模式由冻结的 spec 决定。`ui` 验收条件（默认）需要通过的 Playwright 测试、带 SHA-256 哈希的截图（demo 跑桌面 1440x900 和手机 390x844 两个视口），以及 axe 零违规。`logic` 验收条件——用 `[logic] [sources: ...]` 声明，写法看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)——需要完整测试标题里含 `AC-n` 的通过单测/组件测试，还要有达到配置行/分支阈值的覆盖率报告。demo 现有的 `order-export.md` 只有 UI 验收条件；假设加上 403 那条 logic 验收条件，还得在 `evidence.unit` 里配好单测报告和覆盖率，并写一条真的断言 403 行为的测试。
+证据模式由冻结的 spec 决定。`ui` 验收条件（默认）需要通过的 Playwright 测试、带 SHA-256 哈希的截图（demo 跑桌面 1440x900 和手机 390x844 两个视口），以及 axe 零违规。demo 的 `docs/specs/order-export.md` 就是这种纯 UI 的 spec，没有 logic 验收条件。
 
-测试和门禁跑完之后、交接之前，由实现者生成证据：
+`logic` 验收条件用 `[logic] [sources: ...]` 声明，写法看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)，需要完整测试标题里含 `AC-n` 的通过单测，还要有达到配置行/分支阈值的覆盖率报告。下面这段**仅是新项目**示例，不要加到 demo 的 `order-export.md` 里，也不要覆盖那个文件。假设新项目有一份 `docs/specs/amount-rounding.md`，里面有一条 AC：`- **AC-1** [logic] [sources: src/money.ts]: 以分为单位的金额按四舍五入保留两位小数。`，还有一条完整标题含 `AC-1` 的单测，并配置了这样的 `evidence.unit`：
+
+```json
+{
+  "evidence": {
+    "unit": {
+      "runner": "vitest",
+      "reportFormat": "jest-json",
+      "reportCommand": "vitest run --reporter=json --outputFile=.copilot-deliver/unit-results.json --coverage --coverage.reporter=json-summary --coverage.reportsDirectory=.copilot-deliver/coverage",
+      "reportPath": ".copilot-deliver/unit-results.json",
+      "coverageFormat": "istanbul-json-summary",
+      "coverageReportPath": ".copilot-deliver/coverage/coverage-summary.json",
+      "coverageThresholds": { "lines": 80, "branches": 75 }
+    }
+  }
+}
+```
+
+先运行配置的 `evidence.unit.reportCommand` 让两个报告文件生成，再把路径显式传给证据命令（上面的 `reportPath` 和 `coverageReportPath` 指向的就是这两个文件）：
+
+```sh
+copilot-deliver evidence --spec docs/specs/amount-rounding.md \
+  --test-report .copilot-deliver/unit-results.json \
+  --coverage-report .copilot-deliver/coverage/coverage-summary.json
+```
+
+demo 的 UI 证据（以及其他 spec）在测试和门禁跑完之后、交接之前生成：
 
 ```sh
 copilot-deliver evidence --spec docs/specs/order-export.md
@@ -99,7 +125,7 @@ copilot-deliver evidence --check --spec docs/specs/order-export.md --commit-sha 
 ### UI 模式
 
 1. **发现失败**：读验证者的结论行和发现项，重点看证据表里的 `UNVERIFIED` AC 和 `blocker` 级发现。
-2. **回到实现会话**（同一份 spec 的 `deliver` agent 会话）：逐条处理发现，补测试或修测试、改业务代码、重新生成证据，再跑一遍门禁和证据检查。
+2. **回到实现会话**（同一份 spec 的 `deliver` agent 会话）：逐条处理发现，补测试或修测试、改业务代码，重跑门禁并检查报告；然后提交修复，在最终提交上重新生成证据，跑 `copilot-deliver evidence --check --spec docs/specs/order-export.md`，再重新交接。
 3. **再交接给一个全新的验证会话**，还是选不同模型。别在旧的验证聊天里继续，也别让实现者自己批准自己的修改。
 
 ### Auto-Runner
@@ -127,7 +153,7 @@ node scripts/audit-gate.mjs
 
 ## 反例：一条 `UNVERIFIED` 就够拒了
 
-假设这份假设的订单导出交付有汇总栏和基于 `GET /api/orders` 的客户端 CSV 导出，实现者已经跑过 Stage 3 的证据生成，但验证者发现 AC-2 在清单里没有绑定任何截图或下载产物，于是把 AC-2 标成 `UNVERIFIED`。报告大致长这样：
+假设这次订单导出交付有汇总栏和基于 `GET /api/orders` 的客户端 CSV 导出。Playwright 每条 UI 验收条件都过了，门禁也过了，证据步骤在机械检查上也通过：AC-2 甚至有桌面和手机截图、axe 零违规。但独立验证者打开绑定到 AC-2 的测试后发现，断言只检查「Export CSV」按钮存在且可用，从没触发下载，也没检查 `orders.csv` 的内容。于是验证者把 AC-2 标成 `UNVERIFIED`，报告大致长这样：
 
 ```markdown
 Verdict: CHANGES_REQUESTED
@@ -135,25 +161,25 @@ Verdict: CHANGES_REQUESTED
 | AC | Test | Screenshot | Status | Notes |
 | --- | --- | --- | --- | --- |
 | AC-1 | AC-1 summary bar shows visible totals | ac1-summary-desktop.png, ac1-summary-mobile.png | VERIFIED | 0 axe violations |
-| AC-2 | AC-2 export downloads visible orders | (none) | UNVERIFIED | evidence.json 里没有绑定到 AC-2 的截图或下载产物 |
+| AC-2 | AC-2 export downloads visible orders | ac2-export-desktop.png, ac2-export-mobile.png | UNVERIFIED | 断言只检查按钮存在且可用，没有断言 CSV 内容和可见订单行 |
 | AC-3 | AC-3 CSV quoting handles commas and newlines | ac3-quoting.png | VERIFIED | 0 axe violations |
 | AC-4 | AC-4 export disabled when no rows are visible | ac4-empty.png | VERIFIED | 0 axe violations |
 
 发现：
-- blocker：AC-2 没有具体产物证据；E2E 测试只断言按钮存在（tests/e2e/order-export.spec.ts:22，src/components/ExportButton.tsx:14）。
-- major：没有任何 Playwright 测试断言下载流程。
+- blocker：AC-2 的断言没有验证 CSV 下载内容，也没有验证导出行与当前可见订单一致（tests/e2e/order-export.spec.ts:22，src/components/ExportButton.tsx:14）。
+- major：下载流程没有行为测试。
 
 合并风险：MEDIUM——只涉及客户端导出，没有 schema 或数据迁移；回滚方式是 revert 交付提交或关闭 PR。
 
 摘要（最多 5 条）：
 - 用 GET /api/orders 在订单列表上方加汇总栏。
 - 客户端导出当前可见行的 CSV。
-- AC-2 缺绑定截图和下载断言，标为 UNVERIFIED。
+- 截图和 axe 机械通过，但 AC-2 的断言只查了按钮，标为 UNVERIFIED。
 - 改动在 spec 范围内，没有改契约或 schema。
-- 合并前需要补新证据并重新过一轮全新验证。
+- 合并前需要补上下载 CSV 内容断言，并重新过一轮全新验证。
 ```
 
-因为 AC-2 是 `UNVERIFIED`，结论必须是 `CHANGES_REQUESTED`，即使 `verify` 和 `audit` 都过了、手动点一下也许多半能用。修复办法是让实现者补上缺的断言和产物，在最终提交上重新生成证据、跑 `--check`，再重新交接。不要反过来让只读验证者执行 shell 命令去证明。
+因为独立评审把 AC-2 标成 `UNVERIFIED`，结论必须是 `CHANGES_REQUESTED`，即使门禁和机械证据检查都过了、手动点一下也许多半能用。修复办法是让实现者加强测试，断言下载的 `orders.csv` 内容和可见订单行，重跑门禁、提交、在最终提交上重新生成证据、跑 `--check`，再重新交接。不要反过来让只读验证者执行 shell 命令去证明。
 
 ## 交接的成本差别
 

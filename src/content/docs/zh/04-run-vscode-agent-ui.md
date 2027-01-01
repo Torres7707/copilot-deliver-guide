@@ -15,7 +15,7 @@ UI 模式就是在 VS Code Chat 里用 `deliver` 自定义 agent 把整条流水
 
 你需要：
 
-- 项目里已经跑过 `copilot-deliver init`（看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)）。
+- 项目里已经跑过 `copilot-deliver init`（看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)）。标准项目首次交付前，先让人工审阅并把 `init` 资产、`.copilot-deliver.json` 和 spec 提交到可信基线，再开始交付（见 Stage 2 的首次交付说明）。
 - `docs/specs/` 下已经有一份功能 spec（看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)）。本章统一拿 `docs/specs/order-export.md` 举例。
 - VS Code 开了 GitHub Copilot Chat，并且支持自定义 agent。
 
@@ -103,7 +103,7 @@ git switch -c feat/order-export
 | Stage 2：受控实现 | 一小片一小片写最小实现，然后跑项目门禁 | 门禁结果和 Stage 2 回执 `.copilot-deliver/stages/<runId>-stage-2.json`；熔断时写出 `BLOCKED.md` 并退码 `3` | 退码 `3` + `BLOCKED.md` 时停 |
 | Stage 3：证据 + 交接 | 提交、生成并检查证据清单，报告交接状态 | 证据追溯表和状态 `Pending read-only verifier` | 停下来等独立验证者 |
 
-Agent 负责真正干活；`copilot-deliver checkpoint` 不会替你跑测试或写代码，它只是按同一个运行编号记下阶段回执、更新运行状态。回执文件在 `.copilot-deliver/stages/<runId>-stage-<n>.json`，运行状态（错误指纹、修复轮次等）记在 `.copilot-deliver/state/<runId>.json`。
+Agent 负责真正干活；`copilot-deliver checkpoint` 不会替你跑测试或写代码，它把阶段回执写到 `.copilot-deliver/stages/<runId>-stage-<n>.json`。对 `clear`、`done` 和 `needs_clarification`，它只会更新已有的状态文件，不一定创建 `.copilot-deliver/state/<runId>.json`；`failed` 和 `contract_conflict` checkpoint 则会创建或更新该文件，记录错误指纹，其中 `failed` 还会累计修复轮次。
 
 ## Stage 0：澄清问题与结构化提问
 
@@ -162,13 +162,22 @@ copilot-deliver checkpoint --run order-export-20270101 --stage 1 \
 - `ui`（默认）用 Playwright 测试、截图和 axe 无障碍检查。demo 里 `docs/specs/order-export.md` 的 AC-1 到 AC-4 全部都是 `ui` 标准（没标 `[logic]`），所以 CSV 转义也是走 UI 测试证明。
 - `logic` 用 `[logic] [sources: src/your-file.ts]` 声明，需要完整测试标题里含 `AC-n` 的单测/组件测试，再加上满足 `.copilot-deliver.json` 阈值的覆盖率报告（默认行覆盖 80%、分支覆盖 75%）。这是给你自己 spec 里的纯逻辑用的，不是把 demo 现有的 UI AC 换个标签。永远别为了躲截图或 axe 把 `ui` 标准降级成 `logic`。
 
-Stage 2 是**内层红绿循环**：一次只推进一小片——一条失败测试，写最小实现让它变绿，改动保持集中。别一口气堆假设性的抽象，也别削弱测试。小步都完成后再跑门禁。只执行你项目对应的那一块，两块别都跑，否则 demo 会被审计两次。
+Stage 2 是**内层红绿循环**：一次只推进一小片——一条失败测试，写最小实现让它变绿，改动保持集中。别一口气堆假设性的抽象，也别削弱测试。小步都完成后再跑门禁。只执行适合你项目和基线的那一块；别把标准项目和 demo 两块都跑，否则 demo 会被审计两次。
 
-标准项目（`init` 之后）：
+标准项目首次交付前，先让人工审阅并把 `init` 资产、`.copilot-deliver.json` 和 spec 提交到可信基线。
+
+标准项目（基线已有 `.copilot-deliver.json`）：
 
 ```sh
 copilot-deliver verify
 copilot-deliver audit
+```
+
+仅限首次窗口——基线还没有 `.copilot-deliver.json`，但工作区里已经有了：
+
+```sh
+copilot-deliver audit --bootstrap
+copilot-deliver verify
 ```
 
 demo 仓库（CLI 用 `pnpm exec` 调，审计走官方入口，别再叠第二次审计）：
@@ -178,7 +187,7 @@ pnpm exec copilot-deliver verify
 node scripts/audit-gate.mjs
 ```
 
-`verify` 跑项目配置好的冻结检查链（demo 里是生成 API 漂移、typecheck、lint、单测、build、E2E）。`audit` 对比基线引用检查 diff；审计 `HEAD` 时也会把未提交改动和未跟踪文件算进去。demo 的 `scripts/audit-gate.mjs` 会带 `--bootstrap` 调原生审计，再用上游的严重级别拆分：反作弊发现是致命的；像 `.github/`、`tests/e2e/`、`scripts/verify.sh` 被改这类治理发现（`protected-path-modified`）只报给 CODEOWNERS 审阅，不阻塞交付。门禁退出码是 `0` 就继续，而且 demo 里不要再用 `copilot-deliver audit` 叠一次范围不同的审计。
+`verify` 跑项目配置好的冻结检查链（demo 里是生成 API 漂移、typecheck、lint、单测、build、E2E）。`audit` 对比基线引用检查 diff；审计 `HEAD` 时也会把未提交改动和未跟踪文件算进去。如果基线里没有 `.copilot-deliver.json` 而工作区里已经有，普通 `copilot-deliver audit` 会报 `config-not-at-base-ref` 并失败（新添加的受保护路径文件也可能被标出来）；只在这个首次窗口里手动跑 `copilot-deliver audit --bootstrap`，再跑 `verify`。标准项目生成的 `scripts/verify.sh`、CI workflow 和自动 Runner 都不会自动加 `--bootstrap`。demo 的 `scripts/audit-gate.mjs` 会带 `--bootstrap` 调原生审计，再用上游的严重级别拆分：反作弊发现是致命的；像 `.github/`、`tests/e2e/`、`scripts/verify.sh` 被改这类治理发现（`protected-path-modified`）只报给 CODEOWNERS 审阅，不阻塞交付。这个包装脚本只用于 demo 的 UI/手动流程和 demo CI。门禁退出码是 `0` 就继续，而且 demo 里不要再用 `copilot-deliver audit` 叠一次范围不同的审计。
 
 ### 同一运行编号：失败回执和成功回执
 
@@ -218,23 +227,23 @@ copilot-deliver checkpoint --run order-export-20270101 --stage 2 \
 
 ## Stage 3：提交、证据和验证交接
 
-先在交付分支上提交业务代码和测试，**再**生成最终证据，这样 manifest 绑定的才是真实提交 SHA。如果某个自动流程或钩子在证据生成之后才提交，manifest 就可能落后——提交后要重建证据并重新检查。
+先在交付分支上提交业务代码和测试，**再**生成最终证据，这样 manifest 绑定的才是真实提交 SHA。生成证据只会读取磁盘上已有的报告文件，不能证明它们来自这次提交，所以旧报告也能绑定到新的 `HEAD`。最终提交后，先重跑相关测试（Playwright；logic AC 还要重跑单测和覆盖率）生成新报告，再生成并检查 manifest。如果某个自动流程或钩子在证据生成之后才提交，manifest 就可能落后——提交后要重建证据并重新检查。
 
 证据怎么来，取决于证据模式：
 
-- `ui` 标准：Playwright 通过配置好的 reporter 写出 `.copilot-deliver/evidence/playwright-raw.json`（demo 里跑 `pnpm test:e2e`；别的项目跑自己的 E2E 命令）。截图和 axe 结果都挂在测试上。
+- `ui` 标准：标准项目必须配置一个 `evidence` 能解析的 Playwright reporter，例如 `copilot-deliver/playwright-reporter` 并设置 `outputFile: ".copilot-deliver/evidence/playwright-raw.json"`（这是 `evidence` 默认自动查找的路径；否则用 `--playwright-report` 指定）。通过测试标题或 `ac` annotation 把测试映射到 `AC-n`（demo 会标 `ac`、`state`、`route` 和 `viewport`），并附上真实的截图文件，以及名称含 `axe`、JSON 里带 `violations` 数组或 `violationCount` 的 axe 报告附件。reporter 会记录这些附件，生成证据时再对截图文件算哈希。
 - 你自己 spec 里的 `logic` 标准：先跑 `.copilot-deliver.json` 里 `evidence.unit` 配置的单测和覆盖率命令，再用同一条命令生成证据；默认报告位置对不上时，用 `--test-report` / `--coverage-report` 指定。
 
 最终提交后，生成并检查 manifest。只执行你项目对应的那一块。
 
-通用 / 标准项目（先跑项目自己的 E2E 命令，让 Playwright 报告是新的）：
+通用 / 标准项目（最终提交后，先跑项目自己的 E2E 命令，让 Playwright 报告是新的）：
 
 ```sh
 copilot-deliver evidence --spec docs/specs/order-export.md --json
 copilot-deliver evidence --check --spec docs/specs/order-export.md
 ```
 
-demo 仓库（CLI 用 `pnpm exec` 调）：
+demo 仓库（最终提交后再跑；CLI 用 `pnpm exec` 调）：
 
 ```sh
 pnpm test:e2e
@@ -243,9 +252,15 @@ pnpm exec copilot-deliver evidence --check --spec docs/specs/order-export.md
 node scripts/verify-evidence.mjs --json
 ```
 
-`copilot-deliver evidence` 会写出 `.copilot-deliver/evidence/evidence.json` 和追溯表 `pr-evidence-table.md`。确认每条 AC 都是 `VERIFIED`，`failed: 0`、`unverified: 0`。`evidence --check --spec` 要求 spec 已经提交在 `HEAD` 上，并且和提交版本完全一致；没提交或工作区里改过 spec 都会让检查失败。它还会拿 manifest 的提交 SHA 对 `HEAD`，检查截图是否存在且 SHA-256 哈希一致，并在有 logic 证据时按已提交的 spec 重新推导；demo 的 `scripts/verify-evidence.mjs` 还会检查 summary 里 `failed` 和 `unverified` 为 0。修完或提交后又出现检查失败，就先解决原因、重新提交、重建证据，再检查一遍，然后才交接。
+`copilot-deliver evidence` 会写出 `.copilot-deliver/evidence/evidence.json` 和追溯表 `pr-evidence-table.md`。确认每条 AC 都是 `VERIFIED`，`failed: 0`、`unverified: 0`。`evidence --check --spec` 要求 spec 已经提交在 `HEAD` 上，并且和提交版本完全一致；没提交或工作区里改过 spec 都会让检查失败。它还会拿 manifest 的提交 SHA 对 `HEAD`，检查截图是否存在且 SHA-256 哈希一致，并在有 logic 证据时按已提交的 spec 重新推导；demo 的 `scripts/verify-evidence.mjs` 还会检查 summary 里 `failed` 和 `unverified` 为 0。修完或新提交后又出现检查失败，就先解决原因、重跑测试、重新提交、重建证据，再检查一遍，然后才交接。
 
-全部绿了以后，Stage 3 会停在 **`Pending read-only verifier`**。就停在这里，别自报 `APPROVE`，也别用子 agent 或同模型会话调 `deliver-verifier`。去一个全新会话里选 `deliver-verifier` agent，并换一个不同的模型完成交接；具体步骤和 `UNVERIFIED` / `CHANGES_REQUESTED` 怎么退回实现，看 [交接给只读验证者](/copilot-deliver-guide/zh/06-verifier-handoff/)。
+### 机械检查与 UI 证据要求
+
+`copilot-deliver evidence` 在一条 `ui` AC 至少有一个映射测试、且没有记录以下失败时，会把它标成 `verified`：任一映射测试不是 `passed`、引用到的截图缺失、引用到的 axe 附件缺失或无效，或者 axe 报了违规。它不要求必须存在截图附件或 axe 来源——一个通过但没有截图、也没有 axe 附件的映射测试，同样可能被标成 `verified`。对 UI 证据来说，`evidence --check --spec` 只会重新哈希 manifest 里已经列出的截图；它不能证明 UI 截图或 axe 结果确实存在、真实可信，也不能证明断言覆盖了这条验收标准。
+
+把 `VERIFIED` 当成机械检查，而不是完整的 UI 证据要求。交接前逐条人工审阅：读绑定的断言，打开每个要求的状态和视口对应的截图，并检查真实的 axe 结果而不是只看标签。实现者应该先做这轮自查，独立验证者必须再确认一遍。
+
+全部绿了以后，Stage 3 会停在 **`Pending read-only verifier`**。就停在这里，别自报 `APPROVE`，也别用子 agent 或同模型会话调 `deliver-verifier`。去一个全新会话里选 `deliver-verifier` agent，并换一个不同的模型完成交接；具体步骤和 `UNVERIFIED` / `CHANGES_REQUESTED` 怎么退回实现，看 [交接给只读验证者](/copilot-deliver-guide/zh/06-verifier-handoff/)。如果修复或新提交让提交 SHA 与验证者审阅过的不一致，就必须重新独立交接给另一个模型上的全新验证者会话，不能复用之前的审阅。
 
 ## 接下来
 

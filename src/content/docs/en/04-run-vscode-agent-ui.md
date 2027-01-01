@@ -15,7 +15,7 @@ Commands in this chapter are written as bare `copilot-deliver`, assuming the CLI
 
 You need:
 
-- `copilot-deliver init` already run in the project — see [Quickstart](/copilot-deliver-guide/en/02-quickstart/).
+- `copilot-deliver init` already run in the project — see [Quickstart](/copilot-deliver-guide/en/02-quickstart/). For a first delivery in a standard project, have a human review and commit the `init` assets, `.copilot-deliver.json`, and the spec to the trusted baseline before starting (see the first-time note in Stage 2).
 - A feature spec under `docs/specs/` — see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/). This chapter uses `docs/specs/order-export.md` throughout.
 - VS Code with GitHub Copilot Chat and custom agents enabled.
 
@@ -103,7 +103,7 @@ The hook only allows creating a new branch from the current `HEAD`. Do not pass 
 | Stage 2 — guarded implementation | Implements minimal code slice by slice, then runs the project gates | Gate results and a Stage 2 receipt at `.copilot-deliver/stages/<runId>-stage-2.json`; `BLOCKED.md` and exit code `3` if the circuit breaker trips | Stops on exit code `3` with `BLOCKED.md` |
 | Stage 3 — evidence + handoff | Commits, generates and checks the evidence manifest, then reports handoff status | Evidence traceability table plus `Pending read-only verifier` | Stops for the independent verifier handoff |
 
-The agent performs the work. `copilot-deliver checkpoint` does not run tests or write code; it records the stage receipt and updates run state for the same run ID. Receipts live at `.copilot-deliver/stages/<runId>-stage-<n>.json`; run state (including error fingerprints and repair attempts) is tracked under `.copilot-deliver/state/<runId>.json`.
+The agent performs the work. `copilot-deliver checkpoint` does not run tests or write code; it writes the stage receipt to `.copilot-deliver/stages/<runId>-stage-<n>.json`. For `clear`, `done`, and `needs_clarification`, it only updates an existing state file and may not create `.copilot-deliver/state/<runId>.json`; `failed` and `contract_conflict` checkpoints create or update that file, recording error fingerprints, and `failed` attempts also increment repair rounds.
 
 ## Stage 0: Clarifications and structured questions
 
@@ -162,13 +162,22 @@ Evidence mode comes from the frozen spec:
 - `ui` (default) uses Playwright tests, screenshots, and axe accessibility checks. In the demo, AC-1 through AC-4 of `docs/specs/order-export.md` are all `ui` criteria (no `[logic]` tag), so CSV escaping is proven through the UI suite too.
 - `logic` is declared with `[logic] [sources: src/your-file.ts]` and needs a unit/component test whose full title contains `AC-n`, plus coverage meeting `.copilot-deliver.json` thresholds (defaults: 80% lines, 75% branches). This is for pure logic in your own spec, not a relabel of the demo's existing UI ACs. Never downgrade a `ui` criterion to `logic` to skip screenshots or axe.
 
-Stage 2 is the **inner red-green loop**: take one small slice at a time — one failing test, minimal production code to make it pass, keep the change narrow. Do not batch speculative abstractions or weaken tests. When the slices are in place, run the gates. Use only the block for your project; do not run both blocks, or the demo will be audited twice.
+Stage 2 is the **inner red-green loop**: take one small slice at a time — one failing test, minimal production code to make it pass, keep the change narrow. Do not batch speculative abstractions or weaken tests. When the slices are in place, run the gates. Use only the block that applies to your project and baseline; do not run both the standard and demo blocks, or the demo will be audited twice.
 
-Standard project after `init`:
+Before a first delivery in a standard project, have a human review and commit the `init` assets, `.copilot-deliver.json`, and the spec to the trusted baseline.
+
+Standard project (baseline has `.copilot-deliver.json`):
 
 ```sh
 copilot-deliver verify
 copilot-deliver audit
+```
+
+First-time window only — baseline lacks `.copilot-deliver.json` while the working tree already has it:
+
+```sh
+copilot-deliver audit --bootstrap
+copilot-deliver verify
 ```
 
 Demo repository (use `pnpm exec` for the CLI and the official audit gate; do not stack a second audit):
@@ -178,7 +187,7 @@ pnpm exec copilot-deliver verify
 node scripts/audit-gate.mjs
 ```
 
-`verify` runs the frozen check chain configured for the project (in the demo: generated API drift, typecheck, lint, unit tests, build, and E2E). `audit` checks the diff against the base ref; when auditing `HEAD` it also includes uncommitted changes and untracked files. In the demo, `scripts/audit-gate.mjs` wraps the native audit with `--bootstrap` and uses the upstream severity split: anti-cheat findings are fatal, while governance findings such as `protected-path-modified` on `.github/`, `tests/e2e/`, or `scripts/verify.sh` are reported for CODEOWNERS review and do not block the run. Continue when the gate exit code is 0, and do not run `copilot-deliver audit` as a second, differently scoped audit in the demo.
+`verify` runs the frozen check chain configured for the project (in the demo: generated API drift, typecheck, lint, unit tests, build, and E2E). `audit` checks the diff against the base ref; when auditing `HEAD` it also includes uncommitted changes and untracked files. If the baseline has no `.copilot-deliver.json` while the working tree already has it, plain `copilot-deliver audit` fails with `config-not-at-base-ref` (newly added protected-path files can also be flagged); in that first-time window only, run `copilot-deliver audit --bootstrap` manually, then `verify`. The generated standard `scripts/verify.sh` and CI workflow, and the auto-runner, do not add `--bootstrap` automatically. In the demo, `scripts/audit-gate.mjs` wraps the native audit with `--bootstrap` and uses the upstream severity split: anti-cheat findings are fatal, while governance findings such as `protected-path-modified` on `.github/`, `tests/e2e/`, or `scripts/verify.sh` are reported for CODEOWNERS review and do not block the run. That wrapper applies only to the demo's UI/manual flow and demo CI. Continue when the gate exit code is 0, and do not run `copilot-deliver audit` as a second, differently scoped audit in the demo.
 
 ### Same run ID: failure receipt, then success receipt
 
@@ -218,23 +227,23 @@ It also writes `BLOCKED.md` and exits with `3`. Stop and ask a human to approve 
 
 ## Stage 3: Commit, evidence, and verifier handoff
 
-Commit the business code and tests on the delivery branch **before** generating the final evidence, so the manifest binds the real commit SHA. If an automatic flow or hook commits after evidence was generated, the manifest can be stale — regenerate the evidence after the commit and check it again.
+Commit the business code and tests on the delivery branch **before** generating the final evidence, so the manifest binds the real commit SHA. Evidence generation reads report files already on disk and does not prove they came from that commit, so an old report can be bound to a new `HEAD`. After the final commit, re-run the relevant tests (Playwright and, for logic ACs, unit/coverage) to generate fresh reports, then generate and check the manifest. If an automatic flow or hook commits after evidence was generated, regenerate the evidence after the commit and check it again.
 
 Evidence depends on the evidence mode:
 
-- For `ui` ACs, Playwright writes `.copilot-deliver/evidence/playwright-raw.json` through the configured reporter (the demo runs `pnpm test:e2e`; use your project's E2E command otherwise). Screenshots and axe results are attached to the tests.
+- For `ui` ACs, a standard project must configure a Playwright reporter that `evidence` can parse (for example `copilot-deliver/playwright-reporter` with `outputFile: ".copilot-deliver/evidence/playwright-raw.json"`, the default path that `evidence` auto-discovers; otherwise pass `--playwright-report`). Map each test to `AC-n` through its title or `ac` annotations (the demo annotates `ac`, `state`, `route`, and `viewport`), and attach real screenshot files plus an axe report attachment whose name contains `axe` and whose JSON has a `violations` array or `violationCount`. The reporter records those attachments, and evidence generation hashes the screenshot files.
 - For `logic` ACs in your own spec, run the unit-test and coverage commands configured under `evidence.unit` in `.copilot-deliver.json`, then generate evidence with the same command; use `--test-report` / `--coverage-report` if the default report locations do not apply.
 
 Generate and check the manifest after the final commit. Use only the block for your project.
 
-Generic / standard project (run your project's E2E command first so the Playwright report is fresh):
+Generic / standard project (after the final commit, run your project's E2E command first so the Playwright report is fresh):
 
 ```sh
 copilot-deliver evidence --spec docs/specs/order-export.md --json
 copilot-deliver evidence --check --spec docs/specs/order-export.md
 ```
 
-Demo repository (invoke the CLI with `pnpm exec`):
+Demo repository (after the final commit; invoke the CLI with `pnpm exec`):
 
 ```sh
 pnpm test:e2e
@@ -243,9 +252,15 @@ pnpm exec copilot-deliver evidence --check --spec docs/specs/order-export.md
 node scripts/verify-evidence.mjs --json
 ```
 
-`copilot-deliver evidence` writes `.copilot-deliver/evidence/evidence.json` and a traceability table in `pr-evidence-table.md`. Confirm every acceptance criterion is `VERIFIED`, with `failed: 0` and `unverified: 0`. `evidence --check --spec` requires the spec to be committed at `HEAD` and identical to that committed version; an uncommitted or working-tree-modified spec fails the check. It also re-verifies the manifest commit SHA against `HEAD`, checks that screenshots exist and match their SHA-256 hashes, and re-derives logic evidence from the committed spec; `scripts/verify-evidence.mjs` in the demo also checks the summary's `failed` and `unverified` counts. If a check fails after a fix or a new commit, fix the cause, commit again, regenerate the evidence, and re-check before handoff.
+`copilot-deliver evidence` writes `.copilot-deliver/evidence/evidence.json` and a traceability table in `pr-evidence-table.md`. Confirm every acceptance criterion is `VERIFIED`, with `failed: 0` and `unverified: 0`. `evidence --check --spec` requires the spec to be committed at `HEAD` and identical to that committed version; an uncommitted or working-tree-modified spec fails the check. It also re-verifies the manifest commit SHA against `HEAD`, checks that screenshots exist and match their SHA-256 hashes, and re-derives logic evidence from the committed spec; `scripts/verify-evidence.mjs` in the demo also checks the summary's `failed` and `unverified` counts. If a check fails after a fix or a new commit, fix the cause, re-run the tests, commit again, regenerate the evidence, and re-check before handoff.
 
-When everything is green, Stage 3 ends at **`Pending read-only verifier`**. Stop there. Do not self-report `APPROVE`, and do not invoke `deliver-verifier` via a subagent or in the same model session. Complete the handoff in a fresh session with the `deliver-verifier` agent on a different model; see [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/) for the handoff steps and how `UNVERIFIED` or `CHANGES_REQUESTED` returns work to implementation.
+### Mechanical checks vs UI evidence
+
+`copilot-deliver evidence` marks a `ui` AC `verified` when it has at least one mapped test and none of these failures is recorded: a mapped test that is not `passed`, a referenced screenshot that is missing, a referenced axe artifact that is missing or invalid, or reported axe violations. It does not require a screenshot attachment or an axe source to exist — a passing mapped test with no screenshots and no axe attachment can still be marked `verified`. For UI evidence, `evidence --check --spec` re-hashes only screenshots already listed in the manifest; it does not prove that UI screenshots or axe results exist, that they are real, or that the assertions cover the criterion.
+
+Treat `VERIFIED` as a mechanical check, not the whole UI evidence requirement. Before handoff, review every AC by hand: read the bound assertion, open the screenshot for each required state and viewport, and inspect the real axe result rather than only its label. The implementer should do this self-check, and the independent verifier must confirm it.
+
+When everything is green, Stage 3 ends at **`Pending read-only verifier`**. Stop there. Do not self-report `APPROVE`, and do not invoke `deliver-verifier` via a subagent or in the same model session. Complete the handoff in a fresh session with the `deliver-verifier` agent on a different model; see [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/) for the handoff steps and how `UNVERIFIED` or `CHANGES_REQUESTED` returns work to implementation. If a fix or new commit changes the commit SHA from the one the verifier reviewed, hand off independently again to a fresh verifier session on a different model; never reuse the earlier review.
 
 ## Next
 

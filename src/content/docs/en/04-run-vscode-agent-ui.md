@@ -1,19 +1,55 @@
 ---
 title: "Run: VS Code Agent UI"
-description: "Walk through an interactive delivery in VS Code using the deliver custom agent, from Workspace Trust to the verifier handoff."
+description: "Run an interactive delivery in VS Code with the deliver custom agent: Stage 0 clarifications, the outer and inner red-green loops, gate receipts, evidence checks, and the verifier handoff."
 order: 4
 chapter: vscode-agent-ui
 ---
 
 # Run: VS Code Agent UI
 
-This mode runs the whole pipeline inside VS Code Chat using the `deliver` custom agent. It needs no model configuration in `.copilot-deliver.json`: you pick models in the VS Code UI. It does require you to stay present for clarification questions and for the final verifier handoff.
+This mode runs the full pipeline inside VS Code Chat with the `deliver` custom agent. You choose models in the VS Code UI, so this mode does not need model settings in `.copilot-deliver.json`. In exchange, you stay in the loop for Stage 0 questions and the final verifier handoff.
+
+Commands in this chapter are written as bare `copilot-deliver`, assuming the CLI is available on your `PATH` or through a project script alias. See [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for `npx` prefixes and installation options.
 
 ## Before you start
 
-- You have run `copilot-deliver init` in the project (see [Quickstart](/copilot-deliver-guide/en/02-quickstart/)).
-- You have a spec in `docs/specs/` (see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/)).
-- Your VS Code has GitHub Copilot Chat with custom agents enabled.
+You need:
+
+- `copilot-deliver init` already run in the project — see [Quickstart](/copilot-deliver-guide/en/02-quickstart/).
+- A feature spec under `docs/specs/` — see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/). This chapter uses `docs/specs/order-export.md` throughout.
+- VS Code with GitHub Copilot Chat and custom agents enabled.
+
+If you are using the demo repository, `docs/specs/order-export.md` already exists. Do not overwrite or edit it during delivery: it is the frozen input, and the pipeline treats specs as protected files. The demo also ships an optional `grill-spec` skill for turning a request into a confirmed spec before `/deliver`; it is not part of standard `init`. If your spec is already approved, go straight to delivery — Stage 0 still checks the spec and contract.
+
+### Which piece does what
+
+The optional interview comes first if you need it; the table below shows the four built-in skills, the demo-only skill, and the two agents.
+
+| Piece | Source | Stage | Output |
+| --- | --- | --- | --- |
+| `deliver` skill | `init` built-in | Whole run via `/deliver` | Stage 0–3 workflow instructions in the VS Code skills runtime |
+| `deliver-spec-seams` skill | `init` built-in | Stage 0 | Spec seams, blindspot pass, and a structured verdict: `clear`, `needs_clarification`, or `contract_conflict` |
+| `deliver-implement-guard` skill | `init` built-in | Stage 1–2 | Failing acceptance tests, inner red-green implementation loop, gate rules, circuit breaker |
+| `deliver-pr-verifier` skill | `init` built-in | Stage 3 verification | Read-only verification checklist, `AC ↔ Test ↔ Screenshot ↔ Status`, findings |
+| `grill-spec` skill | demo only, optional | Before `/deliver` | Confirmed spec draft for `docs/specs/` |
+| `deliver` custom agent | `init` built-in | Orchestrator | Runs Stage 0–3 in normal interactive mode and stops at `Pending read-only verifier` |
+| `deliver-verifier` custom agent | `init` built-in | Stage 3 verifier | Fresh read-only verification on a different model |
+
+The same-named `deliver` skill and `deliver` agent are different things: the skill is the `/deliver` instruction set, while the custom agent is the orchestrator you select in Chat to get native handoff buttons. See [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the full asset inventory.
+
+### Standard init vs demo repository
+
+Both follow the same Stage 0–3 flow and target copilot-deliver v0.1.2; the demo customizes a few assets:
+
+| Topic | Standard project after `init` | Demo repository |
+| --- | --- | --- |
+| Skills | The four built-in skills above | The same four plus the optional `grill-spec` skill |
+| `/deliver` with no argument | Asks for the spec path before writing code | Defaults to `docs/specs/order-export.md` unless you name another spec |
+| Stage 2 audit entry point | `copilot-deliver audit` | `node scripts/audit-gate.mjs` (the one official audit; do not stack a second audit) |
+| Evidence check after commit | `copilot-deliver evidence --check --spec docs/specs/order-export.md` | The same command, plus `node scripts/verify-evidence.mjs --json` |
+| CLI installation | Per [Quickstart](/copilot-deliver-guide/en/02-quickstart/) | Pinned git devDependency (v0.1.2), built during `pnpm install` |
+
+If your CLI is older than v0.1.2, check `copilot-deliver --version` and `--help` before copying the flags below.
 
 ## Step 1: Open the project and grant Workspace Trust
 
@@ -37,43 +73,191 @@ Native handoff buttons require the VS Code setting:
 
 If you change this setting, open a **new chat session** afterwards so the updated setting takes effect.
 
-## Step 4: Deliver the spec
+## Step 4: Start the delivery and create a branch from current HEAD
 
-With the `deliver` agent selected, enter:
+With the `deliver` agent selected, enter the explicit spec path:
 
 ```text
-/deliver docs/specs/<feature>.md
+/deliver docs/specs/order-export.md
 ```
 
-The argument is the path to your feature spec. If you forget it, the agent asks for the spec path before writing code.
+An explicit path is the clearest option. In a standard project, `/deliver` without an argument asks you for the spec path before writing code; in the demo it defaults to `docs/specs/order-export.md`. Either way, do not overwrite an existing demo spec.
+
+If you are still on `main` when delivery starts, create the delivery branch from the current `HEAD`:
+
+```sh
+git switch -c feat/order-export
+# or: git checkout -b feat/order-export
+```
+
+The hook only allows creating a new branch from the current `HEAD`. Do not pass a start point, switch to an existing branch with this command, or use force/reset flags — those are blocked on purpose. Keep all delivery changes on this branch.
 
 ## What each stage looks like
 
 | Stage | What the agent does | Observable output | Where it can stop |
 | --- | --- | --- | --- |
-| Stage 0 — clarification | Maps acceptance criteria, UI states, viewports, and contract; checks blindspots | A structured Stage 0 verdict with `status` (`clear`, `needs_clarification`, or `contract_conflict`) and a `checkpoint` receipt | Asks you a focused question if a blocking ambiguity exists |
-| Stage 1 — failing tests | Writes failing acceptance tests for each `AC-n` (Playwright for `ui`, unit tests for `logic`) | Test files plus a Stage 1 `checkpoint` receipt | Stops if the frozen contract conflicts with the spec |
-| Stage 2 — guarded implementation | Implements minimal code, then runs `copilot-deliver verify` and `copilot-deliver audit` | Gate results and a Stage 2 `checkpoint` receipt; `BLOCKED.md` and exit code `3` if the circuit breaker trips | Stops on exit code `3` with `BLOCKED.md` |
-| Stage 3 — evidence + handoff | Generates the evidence manifest and reports the handoff status | Evidence traceability table plus the status `Pending read-only verifier` | Stops for the independent verifier handoff |
+| Stage 0 — clarification | Maps acceptance criteria, UI states, viewports, and contract; checks blindspots | A structured Stage 0 verdict (`status` is `clear`, `needs_clarification`, or `contract_conflict`) and a Stage 0 receipt at `.copilot-deliver/stages/<runId>-stage-0.json` | Asks you a focused question if a blocking ambiguity exists, or stops on a contract conflict |
+| Stage 1 — failing tests | Writes failing acceptance tests for each `AC-n` (Playwright for `ui`, unit tests for `logic`) | Test files plus a Stage 1 receipt at `.copilot-deliver/stages/<runId>-stage-1.json` | Stops if the frozen contract conflicts with the spec |
+| Stage 2 — guarded implementation | Implements minimal code slice by slice, then runs the project gates | Gate results and a Stage 2 receipt at `.copilot-deliver/stages/<runId>-stage-2.json`; `BLOCKED.md` and exit code `3` if the circuit breaker trips | Stops on exit code `3` with `BLOCKED.md` |
+| Stage 3 — evidence + handoff | Commits, generates and checks the evidence manifest, then reports handoff status | Evidence traceability table plus `Pending read-only verifier` | Stops for the independent verifier handoff |
 
-## Stop points and what to do
+The agent performs the work. `copilot-deliver checkpoint` does not run tests or write code; it records the stage receipt and updates run state for the same run ID. Receipts live at `.copilot-deliver/stages/<runId>-stage-<n>.json`; run state (including error fingerprints and repair attempts) is tracked under `.copilot-deliver/state/<runId>.json`.
 
-- **Stage 0 clarification questions:** answer the questions in chat. The agent does not write code until the ambiguity or contract conflict is resolved.
-- **Stage 2 circuit breaker (`BLOCKED.md`):** if the same normalized error repeats three times or a contract conflict is detected, the run stops immediately. Read `BLOCKED.md`, pick a direction as a human, then continue from a fresh attempt or a smaller spec. See [Troubleshooting](/copilot-deliver-guide/en/08-troubleshooting/) for details.
-- **Stage 3 `Pending read-only verifier`:** this is the normal end of the implementation session. Hand off to the read-only verifier in a fresh session with a different model; the agent must never self-verify or invoke the verifier as a subagent. Follow [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/).
+## Stage 0: Clarifications and structured questions
+
+Stage 0 reads the spec, maps ACs, UI states, viewports, frozen contract, and out-of-scope boundaries, then runs a blindspot pass. Pick a short run ID (for example `order-export-20270101`) and reuse it for every stage. If there is no blocking ambiguity, record `clear`:
+
+```sh
+copilot-deliver checkpoint --run order-export-20270101 --stage 0 \
+  --status clear \
+  --summary "AC-1 to AC-4, UI states and frozen GET /api/orders contract are clear" \
+  --spec docs/specs/order-export.md
+```
+
+When a decision is missing, record `needs_clarification` with `--questions-json`. The value must be a JSON **array** of question objects — not the whole verdict object. Each question has `id`, `question`, `options` (each with `label` and `value`, plus optional `recommended: true`), and optional `reason`.
+
+### Assumed 403 scenario (teaching example)
+
+Assume a spec mentions a 401 redirect but never says how the page handles a 403 from the list endpoint. This is a **hypothetical omission** for teaching Stage 0, not a gap in the demo's current `docs/specs/order-export.md` — that spec already says the summary bar and export control are not rendered in the 403 state. The client calls the existing frozen `GET /api/orders`; CSV export is generated client-side, so there is no separate export API. A 403 comes from `GET /api/orders`.
+
+Mutually exclusive choices:
+
+- **Show an error state and omit the summary bar and export control** (`error-only`, recommended). The user gets an accessible permission message with a clear next step, and no aggregate or export action is mounted.
+- **Show a zero summary and disable export** (`zero-summary`). The page stays visually familiar, but zero totals imply "no orders" instead of "no permission".
+- **Redirect to a forbidden page** (`redirect`). It isolates the state, but loses page context and can loop when the user is already signed in.
+
+Risks to record with the recommendation:
+
+- `error-only`: the user loses the summary and export until access is restored; tests must assert the summary and export control are **not rendered**, not merely disabled.
+- `zero-summary`: zero counts misrepresent an authorization failure as empty data.
+- `redirect`: redirects are harder to assert in Playwright and can surprise a signed-in user.
+
+Record the question with a valid array; answering the question in chat lets the agent continue:
+
+```sh
+copilot-deliver checkpoint --run order-export-20270101 --stage 0 \
+  --status needs_clarification \
+  --summary "Spec omits 403 handling for GET /api/orders" \
+  --questions-json '[{"id":"q1","question":"When GET /api/orders returns 403, how should the summary bar and CSV export behave?","options":[{"label":"Show an error state and omit summary and export","value":"error-only","recommended":true},{"label":"Show a zero summary and disable export","value":"zero-summary"},{"label":"Redirect to a forbidden page","value":"redirect"}],"reason":"Assumed omission: only 401 is covered. Do not render summary or export on 403."}]' \
+  --spec docs/specs/order-export.md
+```
+
+`needs_clarification` may exit with code 0; read the checkpoint status and wait for the answer instead of treating exit code 0 as approval. The agent also includes `blindspots` and `risks` in its Stage 0 verdict. If the spec directly conflicts with the frozen contract, use `contract_conflict` with `--reason`; the Stage 2 example below shows a conflict discovered during implementation.
+
+## Stage 1 and 2: Outer and inner red-green loops
+
+Stage 1 is the **outer red loop**: before changing production code, write failing acceptance tests for every `AC-n`. Run them and confirm each test fails for the right behavioral reason (missing feature behavior), not because of a broken selector, import, or environment. Then record Stage 1:
+
+```sh
+copilot-deliver checkpoint --run order-export-20270101 --stage 1 \
+  --status done \
+  --summary "Failing Playwright tests added for AC-1 to AC-4" \
+  --spec docs/specs/order-export.md
+```
+
+Evidence mode comes from the frozen spec:
+
+- `ui` (default) uses Playwright tests, screenshots, and axe accessibility checks. In the demo, AC-1 through AC-4 of `docs/specs/order-export.md` are all `ui` criteria (no `[logic]` tag), so CSV escaping is proven through the UI suite too.
+- `logic` is declared with `[logic] [sources: src/your-file.ts]` and needs a unit/component test whose full title contains `AC-n`, plus coverage meeting `.copilot-deliver.json` thresholds (defaults: 80% lines, 75% branches). This is for pure logic in your own spec, not a relabel of the demo's existing UI ACs. Never downgrade a `ui` criterion to `logic` to skip screenshots or axe.
+
+Stage 2 is the **inner red-green loop**: take one small slice at a time — one failing test, minimal production code to make it pass, keep the change narrow. Do not batch speculative abstractions or weaken tests. When the slices are in place, run the gates. Use the entry point for your project:
+
+```sh
+# Standard project after init
+copilot-deliver verify
+copilot-deliver audit
+
+# Demo repository: use the official audit gate and do not stack a second audit
+copilot-deliver verify
+node scripts/audit-gate.mjs
+```
+
+`verify` runs the frozen check chain configured for the project (in the demo: generated API drift, typecheck, lint, unit tests, build, and E2E). `audit` checks the diff against the base ref; when auditing `HEAD` it also includes uncommitted changes and untracked files. In the demo, `scripts/audit-gate.mjs` wraps the native audit with `--bootstrap` and uses the upstream severity split: anti-cheat findings are fatal, while governance findings such as `protected-path-modified` on `.github/`, `tests/e2e/`, or `scripts/verify.sh` are reported for CODEOWNERS review and do not block the run. Continue when the gate exit code is 0, and do not run `copilot-deliver audit` as a second, differently scoped audit in the demo.
+
+### Same run ID: failure receipt, then success receipt
+
+Record a failed gate attempt against the same run ID, then record success after the fix. Both write the same Stage 2 receipt path; the receipt is replaced, while the run state keeps the attempt history:
+
+```sh
+# Gates failed, for example AC-2 did not download orders.csv
+copilot-deliver checkpoint --run order-export-20270101 --stage 2 \
+  --status failed \
+  --error "AC-2: Export CSV did not download orders.csv" \
+  --spec docs/specs/order-export.md
+# Receipt: .copilot-deliver/stages/order-export-20270101-stage-2.json (status=failed)
+
+# Fix the slice, re-run verify and the audit entry point, then record completion
+copilot-deliver checkpoint --run order-export-20270101 --stage 2 \
+  --status done \
+  --summary "AC-1 to AC-4 green; verify and audit passed" \
+  --spec docs/specs/order-export.md
+# Receipt: .copilot-deliver/stages/order-export-20270101-stage-2.json (status=done)
+```
+
+`checkpoint` normalizes the error text into a fingerprint. The same normalized error three times in a row (the default `maxRepairRounds` is 3) or a `contract_conflict` makes it write `BLOCKED.md` at the repository root and exit with `3`. Stop there, read `BLOCKED.md`, and let a human choose the next move; see [Troubleshooting](/copilot-deliver-guide/en/08-troubleshooting/).
+
+If implementation reveals that a frozen contract blocks the feature (for example, export would need a new server endpoint or schema change), record `contract_conflict` with `--reason`:
+
+```sh
+copilot-deliver checkpoint --run order-export-20270101 --stage 2 \
+  --status contract_conflict \
+  --reason "Export would require a new server endpoint outside the frozen GET /api/orders contract" \
+  --spec docs/specs/order-export.md
+```
+
+It also writes `BLOCKED.md` and exits with `3`. Stop and ask a human to approve a contract change or narrow the spec; never edit frozen specs or schemas to get past it.
+
+## Stage 3: Commit, evidence, and verifier handoff
+
+Commit the business code and tests on the delivery branch **before** generating the final evidence, so the manifest binds the real commit SHA. If an automatic flow or hook commits after evidence was generated, the manifest can be stale — regenerate the evidence after the commit and check it again.
+
+Evidence depends on the evidence mode:
+
+- For `ui` ACs, Playwright writes `.copilot-deliver/evidence/playwright-raw.json` through the configured reporter (the demo runs `pnpm test:e2e`; use your project's E2E command otherwise). Screenshots and axe results are attached to the tests.
+- For `logic` ACs in your own spec, run the unit-test and coverage commands configured under `evidence.unit` in `.copilot-deliver.json`, then generate evidence with the same command; use `--test-report` / `--coverage-report` if the default report locations do not apply.
+
+Generate and check the manifest after the final commit:
+
+```sh
+# In the demo, regenerate the raw Playwright report if needed
+pnpm test:e2e
+copilot-deliver evidence --spec docs/specs/order-export.md --json
+
+# Standard project: check commit SHA, screenshot hashes, and pinned spec logic evidence
+copilot-deliver evidence --check --spec docs/specs/order-export.md
+
+# Demo: independent check of commit SHA, screenshot hashes, and summary counts
+node scripts/verify-evidence.mjs --json
+```
+
+`copilot-deliver evidence` writes `.copilot-deliver/evidence/evidence.json` and a traceability table in `pr-evidence-table.md`. Confirm every acceptance criterion is `VERIFIED`, with `failed: 0` and `unverified: 0`. `evidence --check` re-verifies the manifest commit SHA against `HEAD`, checks that screenshots exist and match their SHA-256 hashes, and re-derives logic evidence from the committed spec; `scripts/verify-evidence.mjs` in the demo also checks the summary's `failed` and `unverified` counts. If a check fails after a fix or a new commit, fix the cause, commit again, regenerate the evidence, and re-check before handoff.
+
+When everything is green, Stage 3 ends at **`Pending read-only verifier`**. Stop there. Do not self-report `APPROVE`, and do not invoke `deliver-verifier` via a subagent or in the same model session. Complete the handoff in a fresh session with the `deliver-verifier` agent on a different model; see [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/) for the handoff steps and how `UNVERIFIED` or `CHANGES_REQUESTED` returns work to implementation.
+
+## How long it takes (estimates)
+
+These are **experience-based estimates**, not guarantees; time varies with feature size, repository complexity, model choice, and how many ambiguities need answers. The full breakdown is in [Quickstart](/copilot-deliver-guide/en/02-quickstart/).
+
+| Stage | Estimate | Notes |
+| --- | --- | --- |
+| Stage 0 | Minutes | Plus however long you take to answer clarification questions |
+| Stage 1–2 | Minutes to tens of minutes or hours | Depends on AC count and repair rounds |
+| Stage 3 evidence and handoff | Minutes | Plus your time to confirm the switch and pick a different verifier model |
+| One complete delivery | Often hours on the first run | Later deliveries in the same repository are usually faster |
 
 ## Useful checks during the run
 
-The agent runs the CLI in the integrated terminal. You can also run these yourself to inspect status:
-
 ```sh
 copilot-deliver verify
+# Standard project
 copilot-deliver audit
+# Demo repository
+node scripts/audit-gate.mjs
 copilot-deliver doctor
 ```
 
-The agent records stage progress with `copilot-deliver checkpoint`. Exit code `3` from a checkpoint means `BLOCKED.md` has been written and the run should not continue automatically.
+Exit code `3` from a checkpoint means `BLOCKED.md` has been written and the run should not continue automatically.
 
 ## Next
 
-Continue with [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/) to complete Stage 3, or compare this flow with the [Local Auto-Runner](/copilot-deliver-guide/en/05-run-local-auto-runner/).
+Complete the handoff with [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/), or compare this flow with the [Local Auto-Runner](/copilot-deliver-guide/en/05-run-local-auto-runner/).

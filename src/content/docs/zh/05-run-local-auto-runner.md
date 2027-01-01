@@ -1,13 +1,13 @@
 ---
 title: 用本地自动 Runner 无人值守跑交付
-description: run 与 watch 的用法、两个必须不同的模型、watch 的两种来源、dry-run 的真实副作用、隔离 worktree 与 CLI 恢复示例。
+description: run 与 watch 的用法、两个必须不同的模型、watch 的两种来源、worktree 复用与依赖准备、Stage 2 门禁、dry-run 的真实副作用与 CLI 恢复示例。
 order: 5
 chapter: auto-runner
 ---
 
 # 用本地自动 Runner 无人值守跑交付
 
-不想一直守在 VS Code 里点按钮？那就用本地自动 Runner。它从命令行自动跑完 Stage 0–3：建一个隔离 worktree、按配置的 driver 跑流水线、到 Stage 3 再起一个全新的只读验证会话，验证通过后开 PR。
+不想一直守在 VS Code 里点按钮？那就用本地自动 Runner。它从命令行自动跑完 Stage 0–3：基于当前分支或 detached `HEAD` 建（或复用）一个隔离 worktree、按配置的 driver 跑流水线、到 Stage 3 再起一个全新的只读验证会话，验证通过后开 PR。
 
 下面的例子都假定 `copilot-deliver` 已经在你的 `PATH` 上。如果你是零安装用 `npx` 跑，前缀写法看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)。这里描述的行为对应 copilot-deliver v0.1.2，更早的版本可能不一样。
 
@@ -53,7 +53,9 @@ copilot-deliver 不内置默认模型 ID，因为每个人、每个提供商、�
 - **GitHub Issue**：带配置标签的 open Issue（传了 `--label` 就用它，没传就取 `runner.issueLabel`，默认一般是 `ready-for-ai`）。只有 `gh auth status` 成功时才会轮询这个来源。
 - **本地 specs 目录**：`--specs-dir` 指定目录（默认 `docs/specs`）**直接**放在里面的 Markdown 文件，排除 `_template.md`。`.md` 扩展名匹配不区分大小写，不递归扫子目录。
 
-运行状态已经是 `succeeded`、`blocked`、`running` 或 `awaiting_clarification` 的条目会被跳过。加 `--once` 就只跑一轮然后退出；不加则每轮之间按 `runner.pollIntervalSeconds`（默认 60 秒）或 `--interval` 指定的秒数等待。一次 watch 轮询也算无头运行，所以队列为空时同样要求两个显式且不同的模型。只有每一轮处理过的运行都返回 `ok: true`，`watch` 才退出 0；有阻塞的运行会退出 1，而 `awaiting_clarification` 本身是 `ok: true`，仍要读输出或 `--json` 报告里的 status 才分得清。只想盯一个来源的话，把 `--specs-dir` 指到空目录来跳过本地 spec。
+运行状态已经是 `succeeded`、`blocked`、`running` 或 `awaiting_clarification` 的条目会被跳过。加 `--once` 就只跑一轮然后退出；不加则每轮之间按 `runner.pollIntervalSeconds`（默认 60 秒）或 `--interval` 指定的秒数等待。一次 watch 轮询也算无头运行，所以队列为空时同样要求两个显式且不同的模型。只有每一轮处理过的运行都返回 `ok: true`，`watch` 才退出 0；有阻塞的运行会退出 1，而 `awaiting_clarification` 本身是 `ok: true`。
+
+普通输出只有一行汇总（`Watch completed after N iteration(s), M item(s).`）。每个条目的状态要看 `--json` 报告里的 `processed[].status`，或者看 `.copilot-deliver/state/` 下的状态文件。只想盯一个来源的话，把 `--specs-dir` 指到空目录来跳过本地 spec。
 
 ### 发起交付的三条命令
 
@@ -102,6 +104,8 @@ copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3
 
 对于 Issue 触发的运行，`watch` 只有在问题评论之后出现了有权限的人类回复时才会自动恢复。默认只有 Issue 作者有权限；一旦配置了非空的 `runner.allowedAnswerAuthors`，这份名单就会**替代**默认作者，只有名单里的人能回答，Issue 作者除非也在名单里，否则同样不算数。作者匹配会去掉首尾空白并忽略大小写。本地 spec 的等澄清运行会被 `watch` 跳过，不会从评论自动恢复，所以要用上面的 CLI `--resume --answer` 方式回答。
 
+watch 处理 Issue 分两步：先恢复已经挂在 `awaiting_clarification` 的运行——只要问题评论之后出现了有权限的人类回复就恢复；这种暂停中的运行靠保存下来的运行状态和 Issue 编号匹配，所以那个 Issue **不需要**保留标签。之后 `--label` 才用来挑*新*的 Issue。本地 spec 扫描在同一轮里一起跑，所以一轮里既可能恢复一个暂停的 Issue，也可能起一个带标签的 Issue 和一个本地 spec。
+
 ## --dry-run 做什么、不做什么
 
 `copilot-deliver run docs/specs/order-export.md --dry-run` 会跳过创建 worktree、提交、推送、Issue 评论和创建 PR。但它**不是**完全无副作用的预览：它仍会在**当前仓库**（不是隔离 worktree）里用配置里的实现者设置调一次 Stage 0，仍会校验模型配置，输入是 Issue 时也仍会通过 `gh` 解析 Issue。默认的 `vscode-agent` 驱动不会把配置的模型名作为 CLI 参数传下去，所以 dry-run 也不能证明 VS Code 里实际选的是哪个模型。Stage 0 可能在 `.copilot-deliver/logs/` 写诊断日志，可能留下钩子或 checkpoint 回执，也可能触发 driver 或 agent 去调用外部服务。把它用来检查接线和 Stage 0 行为，别当成「仓库肯定没被动过」的保证。
@@ -109,6 +113,10 @@ copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3
 ## 隔离 worktree 与本地状态
 
 自动 Runner 不在你当前 checkout 上实现。它会在 `.copilot-deliver/worktrees/` 下建隔离 worktree，在 `deliver/` 前缀的分支上干活，运行状态放在 `.copilot-deliver/state/` 里（`<runId>.json` 以及澄清问题文件）。`init` 已经把 `.copilot-deliver/` 加进 `.gitignore`，所以 worktree、状态、证据输出和日志都不会进仓库历史。
+
+worktree 是从你当前 checkout 所在的那个提交建出来的：当前分支名，或者处于 detached HEAD 时的 `HEAD` 本身。已经在这个路径上的 worktree、或者已经叫这个名字的分支会被**复用**而不是重建，所以重跑会接着在原来那棵树里继续，里面已有的东西也都还在。
+
+Runner 什么都不装：不装你的项目依赖，也不下载 Playwright 浏览器。交付 worktree 只是基线提交的一份干净检出，里面的 `node_modules` 和浏览器缓存得你自己准备好。由此有两个结论：先把 spec 和脚手架（hooks、配置）提交掉，因为 worktree 里只有已提交的文件，没提交的 spec 不属于交付提交；再把依赖在 worktree 里弄可用——要么在里面装一遍，要么把已有的 `node_modules` 链过去、共用同一份 Playwright 浏览器缓存——然后再让各阶段去跑测试。
 
 大致布局长这样：
 
@@ -120,6 +128,12 @@ copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3
   hooks/       sanitized preToolUse audit log
   evidence/    default evidence output directory
 ```
+
+## Stage 2 卡在哪些门禁
+
+Stage 2 在交付 worktree 里实现 spec，然后在那里跑两个门禁：项目自己的 `verify` 命令（按配置跑 typecheck、lint、单测、构建和 e2e）和**原生**的 `copilot-deliver audit`（拿改动跟基线 ref 比）。只有两份报告都 `ok`，这一轮才算过；否则失败会退回给实现者修，连续 `runner.maxRepairRounds` 次同样的失败就会触发熔断。
+
+这里的 audit 就是原生的那个，它的 `report.ok` 很严：`enforce` 模式下任何没被豁免的 error 级发现都会让这一轮失败，治理类（governance）发现也一样。demo 的 `node scripts/audit-gate.mjs` 包装脚本是另一个更宽松的入口，Runner 从来不调用它——它只服务于 demo 的 UI/手动运行和 CI。demo 的审计与证据流程看 [交接给只读验证者](/copilot-deliver-guide/zh/06-verifier-handoff/)。
 
 ## 驱动（driver）怎么选
 
@@ -138,12 +152,12 @@ copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3
 - **验证者给 `Verdict: APPROVE`**：Runner 推交付分支开 PR，PR 正文包含 AC 追溯表、配置里的模型名和门禁结果。
 - **验证者给 `Verdict: CHANGES_REQUESTED`**：这次运行记为阻塞，在 worktree 里写出并提交 `BLOCKED.md`，开一个 `[BLOCKED]` Draft PR 等人审。运行结果是 `ok: false`，CLI 退出 1。
 - **触发熔断**：和其他阻塞一样的流程——`BLOCKED.md` 提交到交付分支，开一个 `[BLOCKED]` Draft PR。
-- **没有明确的机器可读结论**：Runner 不会把它当通过，而是开一个标题为 `[Awaiting Verifier Sign-off] ...` 的 Draft PR，正文带等人签字横幅。但这次运行仍会报告 `status: succeeded`、`ok: true`、退出 0，所以别只看成功状态，要检查 PR 和验证者摘要。
+- **没有明确的机器可读结论**：Runner 不会把它当通过，而是开一个标题为 `[Awaiting Verifier Sign-Off] ...` 的 Draft PR，正文带等人签字横幅。但这次运行仍会报告 `status: succeeded`、`ok: true`、退出 0，所以别只看成功状态，要检查 PR 和验证者摘要。
 
-PR 永远不自动合并，合并这一步始终由人来把关。`watch` 会把各次结果汇总起来：只要有一个处理过的运行被阻塞就退出 1；只是等澄清的运行仍退出 0，需要区分时看 `--json` 或打印的 status。
+PR 永远不自动合并，合并这一步始终由人来把关。`watch` 会把各次结果汇总起来：只要有一个处理过的运行被阻塞就退出 1；只是等澄清的运行仍退出 0，需要区分时看 `--json`。
 
 ## 自动跑一圈大概多久
 
-Auto-Runner 自动衔接四个阶段，验证会话也自己起，基本无人值守。整体首次交付仍然**常常以小时计**（经验估算，不是保证）：Stage 0、Stage 1 几分钟，Stage 3 几分钟，大头在 Stage 2 的实现。跟 UI 模式比，省掉的是人工交接和 Stage 0 问答的等待时间，不是实现本身的时间。分阶段的经验估算表看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)。
+Auto-Runner 自动衔接四个阶段，验证会话也自己起，基本无人值守。整体首次交付仍然**常常以小时计**（经验估算，不是保证）：Stage 0、Stage 1 几分钟，Stage 3 几分钟，大头在 Stage 2 的实现。跟 UI 模式比，省掉的是人工交接，不是时钟：挂在 Stage 0 等回答的运行会一直等到有人回复，这段等待照样算进总耗时。分阶段的经验估算表看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)。
 
 跑出拒绝（deny）、熔断或者想查日志，看 [排查清单](/copilot-deliver-guide/zh/08-troubleshooting/)。想看验证会话怎么交接、验证不通过是什么样，看 [交接给只读验证者](/copilot-deliver-guide/zh/06-verifier-handoff/)。

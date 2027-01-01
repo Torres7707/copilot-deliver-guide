@@ -1,13 +1,13 @@
 ---
 title: "Run: Local Auto-Runner"
-description: "Use copilot-deliver run and watch with isolated worktrees, two distinct configured models, watch's two input sources, dry-run caveats, and CLI recovery."
+description: "Use copilot-deliver run and watch with isolated worktrees, worktree reuse and dependency setup, two distinct configured models, watch's two input sources, the Stage 2 gates, dry-run caveats, and CLI recovery."
 order: 5
 chapter: auto-runner
 ---
 
 # Run: Local Auto-Runner
 
-The local auto-runner executes Stages 0–3 from the command line. It creates an isolated worktree, runs the pipeline with a configured driver, starts a fresh read-only verifier session for Stage 3, and opens a pull request when verification passes.
+The local auto-runner executes Stages 0–3 from the command line. It creates or reuses an isolated worktree based on your current branch or a detached `HEAD`, runs the pipeline with a configured driver, starts a fresh read-only verifier session for Stage 3, and opens a pull request when verification passes.
 
 The examples below assume `copilot-deliver` is already available on your `PATH`. If you are using `npx` without a global install, see [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the prefix. The behavior described here matches copilot-deliver v0.1.2; older versions may differ.
 
@@ -51,7 +51,9 @@ Each `watch` cycle checks **both** sources; `--label` does not turn the local sc
 - **GitHub issues:** open issues carrying the configured label (`--label`, or `runner.issueLabel` when the flag is omitted, usually `ready-for-ai`). This source is polled only when `gh auth status` succeeds.
 - **Local specs directory:** Markdown files directly inside `--specs-dir` (default `docs/specs`), except `_template.md`. File names are matched case-insensitively for `.md`, and subdirectories are not scanned.
 
-An item is skipped when its run state is `succeeded`, `blocked`, `running`, or `awaiting_clarification`. With `--once` watch runs one cycle and exits; otherwise it sleeps for `runner.pollIntervalSeconds` (default 60) or `--interval` seconds. A watch cycle is a headless run, so it requires the two explicit distinct models even when the queue is empty. `watch` exits 0 only if every processed run returned `ok: true`; a blocked run makes it exit 1, while `awaiting_clarification` is `ok: true` and still needs you to read the status in the output or `--json` report. If you only want one source, point `--specs-dir` at an empty directory to skip local specs.
+An item is skipped when its run state is `succeeded`, `blocked`, `running`, or `awaiting_clarification`. With `--once` watch runs one cycle and exits; otherwise it sleeps for `runner.pollIntervalSeconds` (default 60) or `--interval` seconds. A watch cycle is a headless run, so it requires the two explicit distinct models even when the queue is empty. `watch` exits 0 only if every processed run returned `ok: true`; a blocked run makes it exit 1, while `awaiting_clarification` is `ok: true`.
+
+The plain output is a summary line only (`Watch completed after N iteration(s), M item(s).`). Per-item status lives in the `--json` report under `processed[].status`, or in the state files under `.copilot-deliver/state/`. If you only want one source, point `--specs-dir` at an empty directory to skip local specs.
 
 ### Commands to start a delivery
 
@@ -100,6 +102,8 @@ copilot-deliver run '#42' --driver copilot-cli --resume issue-42-order-export-m3
 
 For issue-based runs, `watch` auto-resumes an awaiting issue only after an authorized human reply appears after the question comment. By default the only authorized author is the issue author. If `runner.allowedAnswerAuthors` is configured and non-empty, that list **replaces** the default: only users on the list may answer, and the issue author is not automatically included unless listed. Author matching trims whitespace and ignores case. Local spec runs that await clarification are skipped by `watch`; they are not auto-resumed from comments, so answer them with the CLI `--resume --answer` form above.
 
+Watch handles issues in two steps. It first resumes the runs that are already paused in `awaiting_clarification`, each as soon as an authorized human reply appears after the question comment; a paused run is matched by its saved run state and issue number, so that issue does **not** have to keep the label. Only then does `--label` select the *new* issues to pick up. The local spec scan runs in the same cycle, so one cycle can resume a paused issue, start a labeled issue, and start a local spec.
+
 ## What --dry-run does and does not do
 
 `copilot-deliver run docs/specs/order-export.md --dry-run` skips creating a worktree, commits, pushes, issue comments, and pull-request creation. It is **not** a zero-side-effect preview: it still invokes Stage 0 for the current repository (not an isolated worktree) with the configured implementer settings, still validates the model pair, and still resolves issue input through `gh` when the input is an issue. On the default `vscode-agent` driver the configured model name is not sent as a CLI flag, so dry-run does not prove which VS Code model is actually selected either. Stage 0 can write diagnostic logs under `.copilot-deliver/logs/`, leave hook or checkpoint signals, and call whatever the driver or agent uses externally. Use it to check wiring and Stage 0 behavior, not as a guarantee that the repository was untouched.
@@ -107,6 +111,10 @@ For issue-based runs, `watch` auto-resumes an awaiting issue only after an autho
 ## Isolated worktrees and local state
 
 The auto-runner does not implement in your current checkout. It creates a worktree under `.copilot-deliver/worktrees/`, works on a branch with the `deliver/` prefix, and keeps run state under `.copilot-deliver/state/` (`<runId>.json` plus clarification question files). `init` adds `.copilot-deliver/` to `.gitignore`, so worktrees, state, evidence output, and logs stay out of the repository history.
+
+The worktree is created from the commit your checkout is on: the current branch name, or `HEAD` itself when you are on a detached HEAD. A worktree already sitting at that path, or a branch already carrying that name, is **reused** instead of recreated, so a rerun continues in the same tree with whatever it already contains.
+
+The runner installs nothing: not your project's dependencies, and not the Playwright browsers. The delivery worktree is a plain checkout of the base commit, so `node_modules` and the browser cache are whatever you make them. Two consequences follow. Commit the spec and the scaffolding (hooks, config) before you start, because the worktree only holds committed files and an uncommitted spec is not part of the delivery commit. And make the dependencies usable inside the worktree—by installing them there, or by linking an existing `node_modules` and sharing the same Playwright browser cache—before the stages run the tests.
 
 Typical layout:
 
@@ -118,6 +126,12 @@ Typical layout:
   hooks/       sanitized preToolUse audit log
   evidence/    default evidence output directory
 ```
+
+## What Stage 2 gates on
+
+Stage 2 implements the spec inside the delivery worktree and then runs two gates there: the project's `verify` commands (typecheck, lint, unit tests, build, and the e2e suite as configured) and the **native** `copilot-deliver audit` of the diff against the base ref. A round only passes when both reports are `ok`; otherwise the failures go back to the implementer, and the circuit breaker trips after `runner.maxRepairRounds` consecutive identical failures.
+
+That audit is the native one, and its `report.ok` is strict: in `enforce` mode any unwaived error finding fails the round, governance-only ones included. The demo's `node scripts/audit-gate.mjs` wrapper is a separate, looser entry point that the runner never calls—it exists for the demo's UI and manual runs and for CI. See [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/) for the demo's audit and evidence flow.
 
 ## Drivers
 
@@ -136,12 +150,12 @@ The default `vscode-agent` path relies on `code chat`; as noted above, the model
 - **Verifier returns `Verdict: APPROVE`:** the runner pushes the delivery branch and opens a pull request whose body includes the AC traceability table, configured model names, and gate results.
 - **Verifier returns `Verdict: CHANGES_REQUESTED`:** the run is recorded as blocked, `BLOCKED.md` is written into the worktree and committed, and a draft `[BLOCKED]` pull request is opened for human review. The run result is `ok: false` and the CLI exits 1.
 - **The circuit breaker trips:** the same blocker flow—`BLOCKED.md` committed on the delivery branch and a draft `[BLOCKED]` pull request.
-- **No explicit machine-readable verdict:** the runner does not claim approval. It opens a draft pull request titled `[Awaiting Verifier Sign-off] ...` with an awaiting-human-sign-off banner. The run still reports `status: succeeded`, `ok: true`, and exits 0, so inspect the PR and verifier summary instead of trusting the success status alone.
+- **No explicit machine-readable verdict:** the runner does not claim approval. It opens a draft pull request titled `[Awaiting Verifier Sign-Off] ...` with an awaiting-human-sign-off banner. The run still reports `status: succeeded`, `ok: true`, and exits 0, so inspect the PR and verifier summary instead of trusting the success status alone.
 
-A PR is never merged automatically. Merging stays human-gated. `watch` aggregates those results: if any processed run is blocked it exits 1, while a run that merely awaits clarification still exits 0; use `--json` or the printed status when you need to distinguish them.
+A PR is never merged automatically. Merging stays human-gated. `watch` aggregates those results: if any processed run is blocked it exits 1, while a run that merely awaits clarification still exits 0; use `--json` when you need to distinguish them.
 
 ## How long a run takes
 
-The auto-runner chains all four stages and starts the verifier session itself, so it is mostly unattended. A first delivery still often takes **hours** (experience estimate, not a guarantee): Stage 0 and Stage 1 take minutes, Stage 3 takes minutes, and Stage 2 implementation usually dominates. Compared with UI mode, automation removes manual handoff and waiting for Stage 0 answers, not implementation time. See [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the per-stage estimate table.
+The auto-runner chains all four stages and starts the verifier session itself, so it is mostly unattended. A first delivery still often takes **hours** (experience estimate, not a guarantee): Stage 0 and Stage 1 take minutes, Stage 3 takes minutes, and Stage 2 implementation usually dominates. Compared with UI mode, automation removes the manual handoff, not the clock: a run that pauses for a Stage 0 answer keeps waiting until a human replies, and that wait counts toward the elapsed time. See [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the per-stage estimate table.
 
 For denials, circuit breakers, or log inspection, see [Troubleshooting](/copilot-deliver-guide/en/08-troubleshooting/). To understand how the verifier session is handed off and what a failed verification looks like, see [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/).

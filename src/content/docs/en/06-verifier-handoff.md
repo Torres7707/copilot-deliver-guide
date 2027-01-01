@@ -1,25 +1,25 @@
 ---
 title: "Verifier Handoff"
-description: "Understand the Pending read-only verifier stop, UI and auto-runner handoffs on a different model, evidence integrity checks, failed-verification fixes, and demo audit differences."
+description: "Understand the Pending read-only verifier stop, UI and auto-runner handoffs and how to confirm the real model, evidence requirements versus mechanical checks, failed-verification fixes, and demo audit differences."
 order: 6
 chapter: verifier-handoff
 ---
 
 # Verifier Handoff
 
-Every delivery ends Stage 3 with the same safety property: the implementation is reviewed by a **fresh, read-only verifier running on a different model** from the implementer. The handoff is where that property is either preserved or accidentally defeated.
+Every delivery ends Stage 3 with the same intent: the implementation is reviewed by a **fresh, read-only verifier**, configured to run on a model of its own rather than the implementer's. The handoff is where that intent is either preserved or accidentally defeated—and with the default driver, the model that actually ran is something you have to confirm before you trust the verdict.
 
 The running example is `docs/specs/order-export.md`. In the demo repository that file already exists and must not be overwritten; its AC-1 through AC-4 are existing UI criteria checked with Playwright and axe, including the 403 and 500 states where the summary and export control are not rendered. The logic-evidence example below uses a separate new spec for a pure function and is explicitly for a new project, not a change to the demo spec.
 
 ## Why implementation stops at `Pending read-only verifier`
 
-The implementer has full context of what it wrote and why. Asking it to verify its own work on the same model is self-review, not independent evidence. Stopping at `Pending read-only verifier` exists to guarantee three things:
+The implementer has full context of what it wrote and why. Asking it to verify its own work on the same model is self-review, not independent evidence. Stopping at `Pending read-only verifier` exists to establish three things:
 
 1. **Fresh context** — the verifier starts a new session and does not inherit the implementer's conversation.
-2. **Different model** — a model from a separate choice reviews the diff and evidence.
+2. **Different model** — the verifier must run on a model other than the implementer's. In UI mode you pick it in the model picker; in headless mode the runner only checks that the configured pair differs, so someone still has to confirm the model the session really used.
 3. **Read-only tools** — `deliver-verifier` only has read and search access; it cannot edit files, run shell commands, or write commits.
 
-For these reasons, the implementer must never self-report `Verdict: APPROVE`, must never invoke `deliver-verifier` via `runSubagent` or a background subagent, and must never run verification inline inside its own session or an Autopilot run. A subagent inherits the implementer's model, which silently defeats the distinct-model guarantee. Likewise, do not ask the read-only verifier to run shell commands or evidence commands: the implementer runs tests, gates, and evidence generation before the handoff, and the verifier only reads the spec, diff, manifest, and test files.
+For these reasons, the implementer must never self-report `Verdict: APPROVE`, must never invoke `deliver-verifier` via `runSubagent` or a background subagent, and must never run verification inline inside its own session or an Autopilot run. A subagent inherits the implementer's model, which silently defeats the distinct-model property. Likewise, do not ask the read-only verifier to run shell commands or evidence commands: the implementer runs tests, gates, and evidence generation before the handoff, and the verifier only reads the spec, diff, manifest, and test files.
 
 ## Handoff in VS Code Agent UI
 
@@ -37,7 +37,7 @@ If no handoff button appears, check that you are running the `deliver` custom ag
 In headless mode the runner performs the handoff itself:
 
 - It starts a **fresh session** for Stage 3 (never resuming the implementer session).
-- It invokes the verifier with `runner.verifierModel`, which must differ from `runner.implementerModel`; that pair is validated before Stage 0 (`ConfigError` when missing, `TrustBoundaryError` when equal ignoring case and surrounding whitespace).
+- It invokes the verifier with `runner.verifierModel`, which must differ from `runner.implementerModel`; that pair is validated before Stage 0 (`ConfigError` when missing, `TrustBoundaryError` when equal ignoring case and surrounding whitespace). That check is a precondition, not proof: the default driver still does not forward the model to VS Code.
 - Stage 3 runs in this order: generate deterministic evidence and block if it is not all verified; check the verifier profile **only when the driver is `vscode-agent`**; snapshot the worktree; invoke the verifier read-only; snapshot the worktree again and reject any change.
 - A `CHANGES_REQUESTED` verdict becomes a blocked outcome; a missing machine-readable verdict becomes a draft PR awaiting human sign-off.
 
@@ -49,7 +49,7 @@ Before and after the verifier call, the runner snapshots the worktree's git stat
 
 As in Chapter 05, remember that the default `vscode-agent` driver sends `code chat -m deliver-verifier` (mode/agent, not model) and does not pass the configured model as a CLI flag. The configured pair is validated and recorded in the PR body, but that alone does not prove the model switched. Confirm the actual model in the VS Code chat used for the run, or use `--driver copilot-cli`, which passes `--model` explicitly.
 
-There is nothing to click: the handoff is automatic, and the outcome appears in the run result, logs, and pull request. If Stage 3 produced no machine-readable verdict at all, the run still reports `status: succeeded` and exits 0, but it opens a **draft** PR titled `[Awaiting Verifier Sign-off] ...` with an awaiting-human-sign-off banner. Success means the pipeline finished, not that approval was granted; inspect the PR and verifier summary.
+There is nothing to click: the handoff is automatic, and the outcome appears in the run result, logs, and pull request. What stays manual is the model: with the default driver, confirm which model the verifier session actually used before you treat its verdict as independent. If Stage 3 produced no machine-readable verdict at all, the run still reports `status: succeeded` and exits 0, but it opens a **draft** PR titled `[Awaiting Verifier Sign-Off] ...` with an awaiting-human-sign-off banner. Success means the pipeline finished, not that approval was granted; inspect the PR and verifier summary.
 
 ## What the verifier reports
 
@@ -66,6 +66,8 @@ A criterion without concrete passing test or artifact evidence is marked `UNVERI
 ## Evidence and its integrity check
 
 Evidence mode comes from the frozen spec. A `ui` criterion (the default) needs a passing Playwright test, screenshots with recorded SHA-256 hashes (the demo runs desktop 1440x900 and mobile 390x844), and zero axe violations. The demo's `docs/specs/order-export.md` is exactly this kind of UI-only spec, with no logic criteria.
+
+Keep the requirement and the mechanical check apart. The requirement is what the project owes: the Playwright run has to go through a reporter that records the test, its AC mapping, its screenshots, and its axe result. The demo wires `copilot-deliver/playwright-reporter` into `playwright.config.ts`, and the AC id comes from the test title or an `ac` annotation. The mechanical check in `src/evidence/index.ts` only looks at what the report actually carries: an AC is `verified` when a mapped test passed, no referenced screenshot is missing, and no attached axe source reports violations. A test that attaches no screenshot and no axe source therefore still comes out `verified`, with no screenshot recorded and no axe count—and the `evidence.requireAxe` flag does not change that. A green evidence step is therefore not proof that the screenshots and the axe run exist; check the assertions, the screenshots, and the axe result yourself, or leave it to the independent review.
 
 A `logic` criterion is declared with `[logic] [sources: ...]` (see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/)) and needs a passing unit test whose full title contains `AC-n`, plus a coverage report meeting the configured line and branch thresholds. The following is a **new-project** example only; do not add it to the demo's `order-export.md` or overwrite that file. Suppose a new project has `docs/specs/amount-rounding.md` with an AC such as `- **AC-1** [logic] [sources: src/money.ts]: Amounts in cents round half-up to two decimals.`, a unit test whose full title contains `AC-1`, and this `evidence.unit` configuration:
 
@@ -107,7 +109,7 @@ Then verify the manifest independently:
 copilot-deliver evidence --check --spec docs/specs/order-export.md
 ```
 
-`--check` compares the manifest's `commitSha` with `HEAD` (or an explicit `--commit-sha "$(git rev-parse HEAD)"`), checks every screenshot path stays inside the repository and still hashes to the recorded value, and for logic evidence re-parses the archived unit and coverage reports to recompute test counts, bound test names, coverage percentages, thresholds, scope, evidence mode, and status from the spec and config. A pinned `--spec` must be committed at `HEAD` and match the working file. The command exits 0 only when all checks pass. The demo also ships `node scripts/verify-evidence.mjs`, which independently re-checks commit SHA, screenshots, and summary counts; the native `--check` adds the logic evidence recomputation.
+`--check` compares the manifest's `commitSha` with `HEAD` (or an explicit `--commit-sha "$(git rev-parse HEAD)"`), checks every screenshot path stays inside the repository and still hashes to the recorded value, and for logic evidence re-parses the archived unit and coverage reports to recompute test counts, bound test names, coverage percentages, thresholds, scope, evidence mode, and status from the spec and config. A pinned `--spec` must be committed at `HEAD` and match the working file. The command exits 0 only when all checks pass, and it only re-hashes the screenshots that are already in the manifest: it does not re-run the tests, re-read the assertions, or require an AC to carry a screenshot at all. The demo also ships `node scripts/verify-evidence.mjs`, which independently re-checks commit SHA, screenshots, and summary counts; the native `--check` adds the logic evidence recomputation.
 
 ### The final commit SHA trap
 
@@ -119,6 +121,8 @@ copilot-deliver evidence --check --spec docs/specs/order-export.md --commit-sha 
 ```
 
 Do not hand-edit `evidence.json` to fix the SHA. Regenerate it from the real reports so hashes and counts stay consistent with the final commit. Evidence output lives under gitignored `.copilot-deliver/`, so it is not committed with the change; the PR body carries the table.
+
+Those same commands will also happily re-bind an older report to a newer commit, because the evidence step trusts the report you hand it and `--check` only re-hashes the screenshots already recorded. The safe route is to re-run the relevant tests on the final commit so the reports describe that commit, confirm the assertions, the screenshots, and the axe result, then rebuild the manifest and run `--check`. And if the commit the evidence is bound to differs from the one the reviewer actually looked at, hand off again to an independent verifier instead of reusing the old verdict.
 
 ## When verification fails: returning to implementation
 
@@ -133,11 +137,12 @@ Do not hand-edit `evidence.json` to fix the SHA. Regenerate it from the real rep
 - A `CHANGES_REQUESTED` verdict is treated as a blocked outcome: the runner records the blocker, writes `BLOCKED.md` in the delivery worktree, commits it to the delivery branch, and opens a draft PR (`[BLOCKED] ...`) describing the failed gate and verifier finding. A failed deterministic evidence check in Stage 3 also blocks this way.
 - The PR body and `BLOCKED.md` are how you discover what failed. Inspect the run result or the generated logs (`copilot-deliver logs --errors`) for context; see [Troubleshooting](/copilot-deliver-guide/en/08-troubleshooting/) for log details.
 - Review the draft branch, fix the findings (or adjust the spec through human review if the requirement itself was wrong), and start a new run or revive the delivery branch. A fixed delivery must go through a fresh verifier session again.
+- The same slug reuses the same worktree, so a previous blocker file is still in it, and the native audit fails on any non-empty `BLOCKED.md` (an `error` finding, read from the worktree). Confirm the blocker is really resolved, then handle the old record the normal way—remove it and commit that removal, or start over from a clean approved baseline—before you run the gates again.
 
 ### Fix loop in both modes
 
 1. Fix the failing behavior in the implementation context; add the missing acceptance test or evidence instead of weakening existing tests, adding skips, or editing frozen specs and contracts without human approval.
-2. Re-run the gates. Run `copilot-deliver verify` for the configured commands and `copilot-deliver audit` for the baseline diff audit; in the demo, use the demo audit entry below instead.
+2. Re-run the gates. Run `copilot-deliver verify` for the configured commands and `copilot-deliver audit` for the baseline diff audit. That is exactly what the runner's Stage 2 does natively, and it requires `report.ok`; the demo's own entry point below is for the demo's UI and manual runs and for CI, not for the runner.
 3. Commit the fix, regenerate evidence on the final commit, and run `copilot-deliver evidence --check --spec docs/specs/order-export.md`. Confirm the manifest's `commitSha` equals `git rev-parse HEAD` and the hashes pass.
 4. Hand off to a new, fresh read-only verifier on a different model (or let the auto-runner run a fresh Stage 3). Never reuse the old verifier conversation, and never merge while the verdict is `CHANGES_REQUESTED` or missing.
 
@@ -149,7 +154,7 @@ In a plain project, the fix loop runs `copilot-deliver verify` and `copilot-deli
 node scripts/audit-gate.mjs
 ```
 
-That script runs the native `copilot-deliver audit --bootstrap --json` and applies upstream's own `evaluateAuditGate(report, { allowGovernanceOnly: true })`: anti-cheat findings are fatal, while governance-only findings such as `protected-path-modified` on `.github/` or `tests/e2e/` are printed for CODEOWNERS review and do not block a legitimate delivery. Do not also run `copilot-deliver audit` or `./scripts/verify.sh` on top of it—`scripts/verify.sh` itself runs `audit` then `verify`, so stacking them performs a second audit. For the demo, run `copilot-deliver verify` plus `node scripts/audit-gate.mjs`, then evidence generation and `--check`.
+That script is the demo's entry point for its UI and manual runs and for CI; the runner never calls it, and its gate is looser than the one Stage 2 applies. It runs the native `copilot-deliver audit --bootstrap --json` and applies upstream's own `evaluateAuditGate(report, { allowGovernanceOnly: true })`: anti-cheat findings are fatal, while governance-only findings such as `protected-path-modified` on `.github/` or `tests/e2e/` are printed for CODEOWNERS review and do not block a legitimate delivery. The native audit the runner uses instead reports those governance-only findings as errors, so its `report.ok` is false and the Stage 2 round fails. Do not also run `copilot-deliver audit` or `./scripts/verify.sh` on top of it—`scripts/verify.sh` itself runs `audit` then `verify`, so stacking them performs a second audit. For the demo, run `copilot-deliver verify` plus `node scripts/audit-gate.mjs`, then evidence generation and `--check`.
 
 ## Counterexample: one `UNVERIFIED` AC is enough
 
@@ -185,6 +190,6 @@ Because the independent review marks AC-2 `UNVERIFIED`, the verdict must be `CHA
 
 In UI mode, the handoff has a human cost: you must notice the stop, confirm the switch, remember to select a different model, and carry enough context to judge the verifier's findings. It is a few clicks and a short wait (experience estimate, usually minutes), but it is easy to skip the model switch—which is exactly what the stop exists to prevent.
 
-In Auto-Runner mode, that entire step is scripted: a fresh verifier session is created with `runner.verifierModel`, and the verdict drives the PR outcome. The trade-off is that a failed verification produces a blocked draft PR and `BLOCKED.md` rather than a conversational loop, so a human still decides how to proceed.
+In Auto-Runner mode, the step is scripted: the runner starts a fresh verifier session and the verdict drives the PR outcome. What it does not do is pick the model for you—with the default `vscode-agent` driver the configured `runner.verifierModel` is never passed to VS Code, so confirm the model in the chat before you trust the verdict, or run with `--driver copilot-cli`. The other trade-off is that a failed verification produces a blocked draft PR and `BLOCKED.md` rather than a conversational loop, so a human still decides how to proceed.
 
-The main time difference between modes is this handoff and the Stage 0 question loop; see the duration estimates in [Quickstart](/copilot-deliver-guide/en/02-quickstart/).
+The main time difference between modes is this handoff; the Stage 0 question loop costs the same wall-clock time in both, because the run keeps waiting until a human answers. See the duration estimates in [Quickstart](/copilot-deliver-guide/en/02-quickstart/).

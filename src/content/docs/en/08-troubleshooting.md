@@ -74,6 +74,8 @@ What to do:
 4. **Change the approach.** Check whether the error output points at a missing requirement, a mismatch between spec and contract, or an environment problem. Fix the root cause rather than repeating the same instructions, then re-run the gates including the audit: in a standard `init` project use `./scripts/verify.sh` (audit first, then verify); in the demo run `copilot-deliver verify --json` and `node scripts/audit-gate.mjs` as two separate gates.
 5. **Make the task smaller if needed.** Split the spec into smaller acceptance criteria or a smaller feature and deliver them in separate runs. Small, verifiable increments rarely reach the breaker.
 
+**The previous blocker record keeps the audit red.** A non-empty `BLOCKED.md` makes `audit` report `blocked-file-present` as an error, so the next audit fails until that file is gone from the tree being audited. The auto-runner reuses the same delivery worktree for the same slug, so a re-run starts from the old branch and the old `BLOCKED.md`. Have a human confirm the root cause is really fixed, then handle the old record through the normal path — delete or empty the stale `BLOCKED.md` in the delivery worktree, since only a non-empty file is reported — and re-run the gates. If that worktree cannot be cleaned up safely, start from an approved clean baseline instead of continuing on the blocked branch.
+
 Raising `runner.maxRepairRounds` (allowed range 1–10) is not a substitute for understanding the failure; it only delays the same stop.
 
 When the auto-runner escalates a blocker through its normal flow, it also attempts a draft `[BLOCKED]` pull request (simulated in mock mode). Review the draft branch and `BLOCKED.md`, then continue deliberately. In VS Code Agent UI, the agent stops and asks how to proceed.
@@ -84,7 +86,9 @@ The examples below use the running spec `docs/specs/order-export.md`. UI/manual 
 
 ### 1. Waiting for clarification (not a failure)
 
-**Auto-runner mode: `run --json` starts a delivery and prints that delivery's result.** It is not a way to inspect an earlier run, and the CLI has no separate "show status" command — to look at a run that already exists, read its state file under `.copilot-deliver/state/`.
+Read this first: the 403 question used below is a hypothetical — the demo spec already defines the 403 behavior (no summary, no export control), so do not expect that question to come up in the demo. To look at an earlier run, read its state file under `.copilot-deliver/state/`; `run --json` starts a new delivery. And only resume a run whose recorded status is actually `awaiting_clarification`.
+
+**Auto-runner mode: `run --json` starts a delivery and prints that delivery's result.** It is not a way to inspect an earlier run, and the CLI has no separate "show status" command.
 
 ```sh
 copilot-deliver run docs/specs/order-export.md --json
@@ -110,7 +114,7 @@ copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clar
 
 The `checkpoint` call records the receipt and questions; you read the questions and reply to the agent in the chat, and the agent continues the conversation there. `--resume` applies only to auto-runner runs, so in UI mode go back to the chat instead. Keep the hand-written UI ID for the checkpoint receipt only.
 
-Illustrative example (assumed situation, not an existing requirement in the demo spec): Stage 0 asks how the page should handle a `403` from `GET /api/orders`. The question lists mutually exclusive options, a recommendation, and the risk — for example "do not render the summary and export control" (recommended, matching the demo spec's Error state) versus "render an empty summary and disable export". Read the questions and answer the ambiguity: in auto-runner mode resume the run as shown above, and in UI mode reply to the agent in the chat.
+Illustrative example: Stage 0 asks how the page should handle a `403` from `GET /api/orders`. The question lists mutually exclusive options, a recommendation, and the risk — for example "do not render the summary and export control" (recommended, matching the demo spec's Error state) versus "render an empty summary and disable export". Read the questions and answer the ambiguity: in auto-runner mode resume the run as shown above, and in UI mode reply to the agent in the chat.
 
 In auto-runner mode, `--resume` with `--answer` records the answer and re-enters Stage 0 from the start; the prompt includes the previous question and your answer, and Stage 0 can still decide it needs another clarification. For issue-based runs, `watch` auto-resumes clarified issues only from the issue author by default. A non-empty `runner.allowedAnswerAuthors` replaces that default: only replies from the listed authors are accepted, and the issue author is no longer accepted unless they are on the list too. Replies from everyone else are ignored.
 
@@ -142,7 +146,7 @@ The first failure below the limit exits `0` and records the fingerprint and atte
 
 In Stage 3, a failed deterministic evidence check, a failed verifier invocation, or a verifier returning `CHANGES_REQUESTED` becomes a `verification-error` blocker: `BLOCKED.md` in the worktree, a blocked draft `[BLOCKED]` PR, and `run` exiting `1`. A verifier verdict of `UNKNOWN` does not open a formal PR: the runner opens a draft PR marked `Awaiting human verifier sign-off`. Even when the run prints success, check the Draft PR's verification conclusion; if the machine-readable `Verdict: APPROVE` is missing, a human must confirm the result before treating the delivery as verified.
 
-After fixing the root cause, re-run the gates, and include the audit: in a standard `init` project run `./scripts/verify.sh`, which runs `copilot-deliver audit` first and then `copilot-deliver verify`; in the demo run the two gates separately — `copilot-deliver verify --json` plus `node scripts/audit-gate.mjs`, the demo's one official audit entry point. Then regenerate the evidence bound to the new commit and hand off to a new read-only verifier on a different model. Re-running the gates after a fix is usually a matter of tens of seconds to a few minutes for a small app, depending on your test suite (experience-based estimate).
+After fixing the root cause, re-run the gates, and include the audit: in a standard `init` project run `./scripts/verify.sh`, which runs `copilot-deliver audit` first and then `copilot-deliver verify`; in the demo run the two gates separately — `copilot-deliver verify --json` plus `node scripts/audit-gate.mjs`, the demo's audit entry point for demo UI runs, manual runs, and demo CI (the auto-runner audits natively). Then regenerate the evidence bound to the new commit and hand off to a new read-only verifier on a different model. Re-running the gates after a fix is usually a matter of tens of seconds to a few minutes for a small app, depending on your test suite (experience-based estimate).
 
 ## Where logs live and how logging is controlled
 
@@ -161,6 +165,17 @@ Logging starts automatically when `.copilot-deliver.json` or the `.copilot-deliv
 
 Logs are redacted before they are written. Inspect them with `copilot-deliver logs` (CLI timeline), `copilot-deliver logs --errors`, or `copilot-deliver logs --hooks`, or export the full report with `copilot-deliver logs --export` (the export combines the error log, CLI timeline, and hook interceptions; `-o` saves it to a file). Add `--limit` to change the entry count (default 30) or `--json` for machine-readable output. Remember that non-export `--errors` and `--hooks` are separate commands: combining them without `--export` fails with `ConfigError`.
 
+## First delivery: the config is not at the base ref yet
+
+The scaffolded files (`.github/`, `scripts/verify.sh`, `.copilot-deliver.json`) and the spec only become part of the trusted base through a reviewed change, so land them first and have a human review them. Until the config exists at the base ref, run the bootstrap audit yourself and then the verification:
+
+```sh
+copilot-deliver audit --bootstrap
+copilot-deliver verify
+```
+
+Nothing does that for you: the standard `scripts/verify.sh`, the generated CI workflow, and the auto-runner all run the plain `copilot-deliver audit`, where the first-delivery governance findings (`config-not-at-base-ref`, newly added protected-path files) still count as failures. In the demo, `node scripts/audit-gate.mjs` is the wrapper that applies the severity split for demo UI runs, manual runs, and demo CI; the auto-runner always audits natively.
+
 ## Common setup problems
 
 | Symptom | What to check |
@@ -171,14 +186,15 @@ Logs are redacted before they are written. Inspect them with `copilot-deliver lo
 | No handoff button appears in VS Code | Use the `deliver` custom agent in normal interactive mode, not Autopilot; enable `chat.agentHost.handoffs.enabled` and start a new chat after changing it |
 | Headless `run` refuses to start | Set both `runner.implementerModel` and `runner.verifierModel` in `.copilot-deliver.json` to two different models. Missing/empty values raise `ConfigError`; equal values after trimming and ignoring case raise `TrustBoundaryError`. UI mode needs no model configuration. |
 | Config validation and `doctor` pass, but VS Code still uses the implementer's model | The `vscode-agent` driver only passes `code chat -m` to select the chat mode/agent; it does not pass `--model`. Check the model picker in the implementer chat, then choose a different model in a fresh `deliver-verifier` chat. Only the `copilot-cli` path passes `--model` explicitly. |
-| `audit` fails on `.github/`, `scripts/verify.sh`, or `tests/e2e/` | Distinguish anti-cheat from governance findings. On a first delivery use `--bootstrap`; in the demo run `node scripts/audit-gate.mjs` (governance-only findings are reported, not fatal). Newly added `tests/e2e/` tests are exempt from `protected-path-modified` only under the conditions in [Trust Boundaries & Gates](/copilot-deliver-guide/en/07-trust-boundaries-and-gates/). Do not stack a second audit with another base. |
+| `audit` fails on `.github/`, `scripts/verify.sh`, or `tests/e2e/` | Distinguish anti-cheat from governance findings. On a first delivery, land the scaffold through human review and run `copilot-deliver audit --bootstrap` explicitly; in the demo use `node scripts/audit-gate.mjs` for demo UI runs, manual runs, and demo CI (governance-only findings are reported, not fatal). The auto-runner audits natively, so a governance finding fails that run. Newly added `tests/e2e/` tests are exempt from `protected-path-modified` only under the conditions in [Trust Boundaries & Gates](/copilot-deliver-guide/en/07-trust-boundaries-and-gates/). Do not stack a second audit with another base. |
+| `audit` reports `blocked-file-present` | A non-empty `BLOCKED.md` is still in the tree being audited (working tree or `HEAD`). Have a human confirm the blocker is resolved, then delete or empty that file and re-run the gates; the auto-runner reuses the same worktree for the same slug. |
 | `verify` fails with zero tests or a forbidden pattern | Remove `--passWithNoTests`, `\|\| true`, and `--no-verify`; in CI remove `SKIP_TESTS`, `SKIP_E2E`, `SKIP_LINT`, `SKIP_VERIFY`, `SKIP_TYPECHECK`, `NO_VERIFY`, and `HUSKY=0`; fix the test command so it actually runs tests. Never skip tests to pass the gate. |
 | Verifier reports `UNVERIFIED` or a Draft PR awaits sign-off | Check each AC's test and evidence in the manifest, regenerate evidence after fixing, and run a fresh verifier on a different model. Check the Draft PR's verification conclusion even if `run` reported success. |
 | Hook or CLI actions behave oddly on an untrusted folder | First confirm the folder really comes from a source you trust. Only then grant Workspace Trust in VS Code and rerun `copilot-deliver doctor` |
 
 ### Before you run `init --force`
 
-`--force` overwrites every existing managed file with a fresh template. That includes `.copilot-deliver.json` (so your model settings, waivers, protected paths, and runner options are reset), `.github/hooks/hooks.json`, the generated agents, instructions, skills, and prompts, `.github/workflows/copilot-deliver-ci.yml`, `.github/CODEOWNERS`, `docs/specs/_template.md`, `docs/feature-map.md`, and `scripts/verify.sh`. It preserves your existing `.vscode/settings.json` (writing recommended safe settings to `.vscode/settings.copilot-deliver.recommended.json` instead), merges `.gitignore`, and refreshes only the fenced copilot-deliver block inside `.github/copilot-instructions.md` while keeping surrounding content. Preview the forced overwrite plan with `copilot-deliver init --force --dry-run --json` (it plans the overwrite without writing any file) and commit or back up local customizations before using `--force`. `init` also requires a `package.json` in the target directory.
+`--force` overwrites every existing managed file with a fresh template. That includes `.copilot-deliver.json` (so your model settings, waivers, protected paths, and runner options are reset), `.github/hooks/hooks.json`, the generated agents, instructions, skills, and prompts, `.github/workflows/copilot-deliver-ci.yml`, `.github/CODEOWNERS`, `docs/specs/_template.md`, `docs/feature-map.md`, and `scripts/verify.sh`. It preserves your existing `.vscode/settings.json` (writing recommended safe settings to `.vscode/settings.copilot-deliver.recommended.json` instead), merges `.gitignore`, and refreshes only the fenced copilot-deliver block inside `.github/copilot-instructions.md` while keeping surrounding content. Preview the forced overwrite plan with `copilot-deliver init --force --dry-run --json`: the same plan `init --dry-run` prints for a fresh setup, plus the files `--force` would overwrite. The preview writes no project file, but the CLI still appends its own diagnostic entries to `.copilot-deliver/logs/cli.jsonl` while diagnostic logging is on. Commit or back up local customizations before using `--force`. `init` also requires a `package.json` in the target directory.
 
 ## Wrap-up
 

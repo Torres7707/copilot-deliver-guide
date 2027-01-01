@@ -80,6 +80,8 @@ Run 的 `status` 有 `pending`、`running`、`awaiting_clarification`、`blocked
 4. **换个思路。** 看错误到底是缺需求、spec 和契约对不上，还是环境问题。修根因，别把同样的话再叮嘱一遍；修完重跑门禁，并且要带上 `audit`：标准 `init` 项目用 `./scripts/verify.sh`（先 audit 再 verify），demo 里把 `copilot-deliver verify --json` 和 `node scripts/audit-gate.mjs` 当两道独立门禁跑。
 5. **必要时把任务拆小。** 把 spec 拆成更小的 AC 或更小的功能，分几次交付。小的、可验证的增量很难跑到熔断。
 
+**旧阻塞记录会让审计一直红。** 非空的 `BLOCKED.md` 会让 `audit` 报 `blocked-file-present`（错误级），在被审计的文件树里没删掉它之前，下一次审计一定失败。自动 Runner 对同一个 slug 会复用同一个交付 worktree，所以重跑时还是那条旧分支、那份旧 `BLOCKED.md`。先让人确认根因确实解决了，再按正常流程处理旧记录——把交付 worktree 里那份旧的 `BLOCKED.md` 删掉或清空（只有非空文件才被报告）——然后重跑门禁。如果那个 worktree 没法安全清理，就从批准过的干净基线另起一次，不要在已经阻塞的分支上接着做。
+
 把 `runner.maxRepairRounds` 调大（允许范围 1—10）不能代替弄明白错误，只会把同样的停往后拖。
 
 自动 Runner 走正常阻塞流程时，还会尝试开一个 Draft 的 `[BLOCKED]` PR（mock 模式下是模拟的）：看那个分支和 `BLOCKED.md`，然后仔细决定怎么继续。在 VS Code Agent UI 里，agent 会停下来问你下一步。
@@ -90,7 +92,9 @@ Run 的 `status` 有 `pending`、`running`、`awaiting_clarification`、`blocked
 
 ### 1. 等澄清（不是失败）
 
-**自动 Runner 模式：`run --json` 会启动一次交付，并输出这次交付的结果。** 它不是查看旧任务的命令，CLI 也没有单独的 status 子命令——要看已经存在的运行，去读 `.copilot-deliver/state/` 下的状态文件。
+先看这几点：下面用的 403 提问只是假设——demo spec 已经写明 403 的行为（不渲染汇总、不渲染导出控件），所以在 demo 里不会真的遇到这个问题。要看以前的运行，直接读 `.copilot-deliver/state/` 下的状态文件；`run --json` 是启动一次新的交付。只有状态确实是 `awaiting_clarification` 的运行才需要 `--resume`。
+
+**自动 Runner 模式：`run --json` 会启动一次交付，并输出这次交付的结果。** 它不是查看旧任务的命令，CLI 也没有单独的 status 子命令。
 
 ```sh
 copilot-deliver run docs/specs/order-export.md --json
@@ -116,7 +120,7 @@ copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clar
 
 这条 `checkpoint` 调用只记录回执和问题；你读完问题后在聊天里回复 agent，agent 在当前会话里继续。`--resume` 只用于自动 Runner 的运行，UI 模式回到聊天即可。手写的 UI 编号只用于这份 checkpoint 回执。
 
-（这是演示情境，不是 demo spec 里待补的条目；假设 Stage 0 对 403 状态发问，问题里列互斥选项、推荐项和风险：推荐「不渲染汇总和导出」，和 demo spec 的 Error 状态一致；另一项是「渲染空汇总并禁用导出」。）
+（演示情境：假设 Stage 0 对 403 状态发问，问题里列互斥选项、推荐项和风险：推荐「不渲染汇总和导出」，和 demo spec 的 Error 状态一致；另一项是「渲染空汇总并禁用导出」。）
 
 读懂问题、把歧义答掉：自动 Runner 模式按上面的方式用 `--resume` 恢复，UI 模式则在聊天里回复 agent。
 
@@ -150,7 +154,7 @@ copilot-deliver checkpoint --run feat-order-export --stage 2 --status failed \
 
 Stage 3 里，确定性证据检查失败、验证者调用失败，或者验证者返回 `CHANGES_REQUESTED`，都会变成 `verification-error` 阻塞：worktree 里写出 `BLOCKED.md`，开一个阻塞的 `[BLOCKED]` Draft PR，`run` 退出码 `1`。如果验证者没有给出明确的机器可读结论（`UNKNOWN`），Runner 不会开正式 PR，而是开一个标注 `Awaiting human verifier sign-off` 的 Draft PR。即使运行显示成功，也要检查 Draft PR 里的验证结论；缺少明确的 `Verdict: APPROVE`，就必须人工确认后才能当成交付已验证。
 
-修完根因后重跑门禁，并且要把 `audit` 算进去：标准 `init` 项目跑 `./scripts/verify.sh`，它先跑 `copilot-deliver audit` 再跑 `copilot-deliver verify`；demo 里两道门禁分开跑——`copilot-deliver verify --json` 加 `node scripts/audit-gate.mjs`（demo 唯一的官方审计入口）。然后基于新提交重新生成证据，再交给一个全新、不同模型的只读验证者。修完后重跑通常几十秒到几分钟（经验估算，取决于测试套件大小）。
+修完根因后重跑门禁，并且要把 `audit` 算进去：标准 `init` 项目跑 `./scripts/verify.sh`，它先跑 `copilot-deliver audit` 再跑 `copilot-deliver verify`；demo 里两道门禁分开跑——`copilot-deliver verify --json` 加 `node scripts/audit-gate.mjs`（demo 在 UI 运行、手动运行和 demo CI 里的审计入口；自动 Runner 用原生审计）。然后基于新提交重新生成证据，再交给一个全新、不同模型的只读验证者。修完后重跑通常几十秒到几分钟（经验估算，取决于测试套件大小）。
 
 ## 日志在哪、怎么控制
 
@@ -169,6 +173,17 @@ Stage 3 里，确定性证据检查失败、验证者调用失败，或者验证
 
 日志在写入前就脱敏了。用 `copilot-deliver logs`（CLI 时间线）、`copilot-deliver logs --errors`、`copilot-deliver logs --hooks` 分开查看，或用 `copilot-deliver logs --export` 导出完整报告（会合并错误日志、CLI 时间线和钩子拦截；`-o` 存成文件）。加 `--limit` 改显示条数（默认 30），加 `--json` 拿机读输出。注意非导出模式下 `--errors` 和 `--hooks` 是两条独立命令，硬拼在一起会报 `ConfigError`。
 
+## 第一次交付：基线里还没有配置时
+
+脚手架文件（`.github/`、`scripts/verify.sh`、`.copilot-deliver.json`）和 spec 只有经过评审的改动才会进入可信基线，所以先把它们落上去、让人评审。基线里还没有配置文件的那段时间，自己显式跑 bootstrap 审计再跑验证：
+
+```sh
+copilot-deliver audit --bootstrap
+copilot-deliver verify
+```
+
+没人会替你做这件事：标准 `scripts/verify.sh`、生成的 CI workflow 和自动 Runner 跑的都是原生 `copilot-deliver audit`，第一次交付的治理类发现（`config-not-at-base-ref`、新添加的受保护路径文件）在那里照样算失败。demo 里 `node scripts/audit-gate.mjs` 是按严重级别分流的那个 wrapper，用于 demo 的 UI 运行、手动运行和 demo CI；自动 Runner 始终用原生审计。
+
 ## 常见设置问题速查
 
 | 现象 | 先查什么 |
@@ -179,14 +194,15 @@ Stage 3 里，确定性证据检查失败、验证者调用失败，或者验证
 | VS Code 里没出现交接按钮 | 用普通交互模式下的 `deliver` 自定义 agent（不是 Autopilot）；开 `chat.agentHost.handoffs.enabled`，改完开新聊天 |
 | 无头 `run` 拒绝启动 | 把 `.copilot-deliver.json` 里的 `runner.implementerModel` 和 `runner.verifierModel` 配成两个不同的模型。缺失/为空扔 `ConfigError`；去掉首尾空格、忽略大小写后相同扔 `TrustBoundaryError`。UI 模式不用配模型。 |
 | 配置校验和 `doctor` 都过了，VS Code 里还是实现者的模型 | `vscode-agent` 驱动只用 `code chat -m` 选聊天模式/agent，不会传 `--model`。先在实现聊天里看模型选择器，再在全新的 `deliver-verifier` 聊天里选一个不同模型；只有 `copilot-cli` 路径会显式传 `--model`。 |
-| `audit` 在 `.github/`、`scripts/verify.sh` 或 `tests/e2e/` 上失败 | 分清反作弊和治理发现。第一次交付用 `--bootstrap`；demo 里用 `node scripts/audit-gate.mjs`（只有治理发现时只报告、不致命）。新加的 `tests/e2e/` 测试只有在特定条件下才豁免 `protected-path-modified`，条件看 [信任边界与门禁](/copilot-deliver-guide/zh/07-trust-boundaries-and-gates/)。别再叠第二个不同基线口径的审计。 |
+| `audit` 在 `.github/`、`scripts/verify.sh` 或 `tests/e2e/` 上失败 | 分清反作弊和治理发现。第一次交付要先人工评审把脚手架落到可信基线，再显式跑 `copilot-deliver audit --bootstrap`；demo 里用 `node scripts/audit-gate.mjs`（demo 的 UI 运行、手动运行和 demo CI 用它，只有治理发现时只报告、不致命）。自动 Runner 走原生审计，治理类发现会让这次运行失败。新加的 `tests/e2e/` 测试只有在特定条件下才豁免 `protected-path-modified`，条件看 [信任边界与门禁](/copilot-deliver-guide/zh/07-trust-boundaries-and-gates/)。别再叠第二个不同基线口径的审计。 |
+| `audit` 报 `blocked-file-present` | 被审计的文件树里（工作区或 `HEAD`）还留着非空的 `BLOCKED.md`。先让人确认阻塞已解决，再把那个文件删掉或清空并重跑门禁；自动 Runner 对同一个 slug 会复用同一个 worktree。 |
 | `verify` 报零测试或禁用写法 | 去掉 `--passWithNoTests`、`\|\| true`、`--no-verify`；CI 里去掉 `SKIP_TESTS`、`SKIP_E2E`、`SKIP_LINT`、`SKIP_VERIFY`、`SKIP_TYPECHECK`、`NO_VERIFY`、`HUSKY=0`；把测试命令修到真的跑测试。不要跳过测试去糊门禁。 |
 | 验证者报 `UNVERIFIED`，或 Draft PR 还在等签收 | 逐条 AC 检查清单里的测试和证据，修完重新生成证据，再换一个不同模型的全新验证者。即使 `run` 显示成功，也要检查 Draft PR 的验证结论。 |
 | 没信任的文件夹里钩子或 CLI 行为异常 | 先确认这个文件夹确实来自你信任的来源；确认之后再在 VS Code 里授予 Workspace Trust，再跑 `copilot-deliver doctor` |
 
 ### 用 `init --force` 之前
 
-`--force` 会把所有已存在的托管文件整份覆盖成新模板，包括 `.copilot-deliver.json`（模型配置、豁免、受保护路径、Runner 选项会被重置）、`.github/hooks/hooks.json`、生成的 agent / 指令 / 技能 / prompt、`.github/workflows/copilot-deliver-ci.yml`、`.github/CODEOWNERS`、`docs/specs/_template.md`、`docs/feature-map.md` 和 `scripts/verify.sh`。它不会覆盖你现有的 `.vscode/settings.json`（推荐安全设置会写到 `.vscode/settings.copilot-deliver.recommended.json`），会合并 `.gitignore`，并且只刷新 `.github/copilot-instructions.md` 里那个受管的 fenced block、保留周围内容。跑 `--force` 之前先用 `copilot-deliver init --force --dry-run --json` 预览强制覆盖计划（只列计划、不写任何文件），并把本地改过的配置和文件提交或备份。`init` 还要求目标目录里有 `package.json`。
+`--force` 会把所有已存在的托管文件整份覆盖成新模板，包括 `.copilot-deliver.json`（模型配置、豁免、受保护路径、Runner 选项会被重置）、`.github/hooks/hooks.json`、生成的 agent / 指令 / 技能 / prompt、`.github/workflows/copilot-deliver-ci.yml`、`.github/CODEOWNERS`、`docs/specs/_template.md`、`docs/feature-map.md` 和 `scripts/verify.sh`。它不会覆盖你现有的 `.vscode/settings.json`（推荐安全设置会写到 `.vscode/settings.copilot-deliver.recommended.json`），会合并 `.gitignore`，并且只刷新 `.github/copilot-instructions.md` 里那个受管的 fenced block、保留周围内容。跑 `--force` 之前先用 `copilot-deliver init --force --dry-run --json` 预览强制覆盖计划：在 `init --dry-run` 给出的全新安装计划之外，还会列出 `--force` 将要覆盖的文件。预览不写任何项目文件，但诊断日志开着时 CLI 仍会往 `.copilot-deliver/logs/cli.jsonl` 里追加自己的诊断条目。并把本地改过的配置和文件提交或备份。`init` 还要求目标目录里有 `package.json`。
 
 ## 小结
 

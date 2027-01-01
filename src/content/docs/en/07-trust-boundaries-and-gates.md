@@ -17,7 +17,13 @@ When an action is uncertain, malformed, or outside the allow-list, the gate deni
 
 ## 2. Base-ref governance and bootstrap
 
-Protected paths, configuration, and waivers are evaluated against the trusted delivery base (`origin/main` or the merge-base), not just the current working tree. `audit` and `verify` load `.copilot-deliver.json` from that base ref first (`audit` also reads time-bounded waivers from it); a branch cannot grant itself a waiver or flip `mode` to `observe` and expect the change to be honored locally. For `audit`, if the config does not exist at the base ref yet, working-tree-only waivers and `mode: observe` are ignored and the default protected paths are always enforced.
+Three gates read the configuration from three different places, so they do not always judge the same rules:
+
+- **`audit`** takes the authoritative config — and the time-bounded waivers — from the merge-base of the base ref. A branch cannot grant itself a waiver or flip `mode` to `observe` and expect the change to be honored locally.
+- **`verify`** loads the commands to run from `origin/main`, then from `main`, and falls back to the working tree only when the file exists in neither.
+- **The `PreToolUse` hook** works from your current checkout: it always protects its built-in paths and adds the `protectedPaths` from the `.copilot-deliver.json` it finds at the repository root or in the current directory; with no config there it falls back to the default protected paths. The hook never reads the base ref.
+
+For `audit`, if the config does not exist at the base ref yet, working-tree-only waivers and `mode: observe` are ignored and the default protected paths are always enforced.
 
 **First delivery: what `--bootstrap` covers.** On a repository's first delivery PR, `.copilot-deliver.json` may not exist at the base ref yet. `copilot-deliver audit --bootstrap` (alias `--allow-missing-base-config`) is for exactly that window:
 
@@ -26,11 +32,13 @@ Protected paths, configuration, and waivers are evaluated against the trusted de
 - It does not soften anti-cheat rules. Deleted or weakened tests, tampered configs, and hand-edited generated artifacts stay fatal errors, and modifying or deleting a protected file that already exists at the base ref stays an error too.
 - `audit` separates findings into `anti-cheat` and `governance` classes (`antiCheatOk`, `governanceOk`, `findingsByClass` in `--json`). Only `config-not-at-base-ref` and `protected-path-modified` count as governance; everything else is anti-cheat.
 
+**First delivery, in order.** The scaffolded files (`.github/`, `scripts/verify.sh`, `.copilot-deliver.json`) and the spec only become part of the trusted base through a reviewed change, so land them first and have a human review them. While the config is still missing at the base ref, run the bootstrap audit yourself and then the verification: `copilot-deliver audit --bootstrap` followed by `copilot-deliver verify`. The standard `scripts/verify.sh`, the generated CI workflow, and the auto-runner all call the plain `copilot-deliver audit` without `--bootstrap`, so none of them downgrades those first-delivery findings for you.
+
 **What this means for you:** adjustments to governance and protected files go through the normal human review path, not through the feature branch being delivered. Use `--bootstrap` only for the first-delivery window; do not treat it as a permanent way to silence protected-path findings.
 
 ## 3. Distinct-model, read-only verifier
 
-Stage 3 runs in a fresh context with read-only tools on a model separate from the implementer. No write, edit, or shell access is available to the verifier, and the implementer is forbidden from self-verifying or delegating verification to a subagent that would inherit its model.
+Stage 3 is meant to run in a fresh context with read-only tools on a model separate from the implementer: the verifier gets no write, edit, or shell access, and the implementer must not self-verify or delegate verification to a subagent that would inherit its model. That separation is a precondition you arrange, not something the runner can prove — the default `vscode-agent` driver starts the verifier without a model id, so confirm the model's real selection in the interface (see section 4).
 
 Under the `vscode-agent` driver only, the profile check runs inside Stage 3: after the deterministic evidence check passes and before the verifier is invoked, the runner validates `.github/agents/deliver-verifier.agent.md` against the base ref. The file must declare `strict-tools-list: true`, read-only `tools` (`read`, `search` only), and `model-policy: required`. The verifier agent deliberately pins no `model:` id; if one were pinned there, it would have to differ from the implementer model. This check is about the agent profile file, not proof of the model VS Code actually selects, so confirm the distinct model at handoff in the UI (see section 4).
 
@@ -101,7 +109,7 @@ It checks protected-path changes, test delta metrics, configuration weakening, s
 ### Which script to run
 
 - **Standard project generated by `init`:** `scripts/verify.sh` runs `copilot-deliver audit` and then `copilot-deliver verify "$@"`. You can run `./scripts/verify.sh`, or pass `--canary` as `./scripts/verify.sh --canary`.
-- **Demo repository (`copilot-deliver-demo`):** the one official audit entry point is `node scripts/audit-gate.mjs`, which is what CI runs next to `copilot-deliver verify --json`. That script already invokes the native `copilot-deliver audit --bootstrap --json` and applies upstream's severity split: anti-cheat findings fail the gate, while governance-only findings are printed for `CODEOWNERS` review and do not block the delivery (exit `0`). Do not stack a second, differently scoped audit such as `copilot-deliver audit --base origin/main` on top of it; two audits with different scopes make the next decision ambiguous. Because the demo's `scripts/verify.sh` also bundles a native audit, in the demo run the two gates as `copilot-deliver verify` and `node scripts/audit-gate.mjs` rather than piling on audits.
+- **Demo repository (`copilot-deliver-demo`):** the one official audit entry point is `node scripts/audit-gate.mjs`, which is what CI runs next to `copilot-deliver verify --json`. That script already invokes the native `copilot-deliver audit --bootstrap --json` and applies upstream's severity split: anti-cheat findings fail the gate, while governance-only findings are printed for `CODEOWNERS` review and do not block the delivery (exit `0`). Do not stack a second, differently scoped audit such as `copilot-deliver audit --base origin/main` on top of it; two audits with different scopes make the next decision ambiguous. Because the demo's `scripts/verify.sh` also bundles a native audit, in the demo run the two gates as `copilot-deliver verify` and `node scripts/audit-gate.mjs` rather than piling on audits. That wrapper is the demo repository's own convention for demo UI runs, manual runs, and demo CI; the auto-runner always runs the native `copilot-deliver audit` and never calls the wrapper, so a runner-driven delivery in the demo is judged by the native audit, where governance findings still count as failures.
 
 ### Test protection, new E2E tests, and skipped tests
 
@@ -125,8 +133,8 @@ The local hooks and CLI catch accidental agent mutations during a delivery. For 
 | Gate | Enforced by | Failure posture |
 | --- | --- | --- |
 | Fail-closed gates | CLI, hooks, checkpoint | Deny with guidance; stop the run |
-| Base-ref governance | `audit`, `verify`, hooks | Reject branch-local overrides; `--bootstrap` only while the base ref has no config |
-| Distinct-model verifier | Runner pre-flight, UI handoff, verifier profile | Refuse to start or refuse approval |
+| Base-ref governance | `audit` (merge-base), `verify` (`origin/main` → `main` → working tree), hook (local config + always-protected paths) | Reject branch-local overrides; `--bootstrap` only while the base ref has no config |
+| Distinct-model verifier | Verifier profile check inside Stage 3 (`vscode-agent`), UI handoff | A precondition you arrange: pick a different model at handoff and confirm it in the interface |
 | No shipped model id | Config schema, pre-flight, UI model picker | Refuse headless run until configured; confirm UI switch in the interface |
 | `verify` | Base-ref config commands, CI bypass checks, zero-test and canary checks | Exit `1` on any failed stage or forbidden pattern |
 | `audit` | Merge-base diff, AST/test rules, protected paths, waivers | Anti-cheat findings fatal; governance rules follow bootstrap/mode |

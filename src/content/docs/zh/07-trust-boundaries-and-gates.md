@@ -17,7 +17,13 @@ chapter: trust-boundaries
 
 ## 2. 基于基线的治理（Base-ref governance）与 bootstrap
 
-受保护路径、配置和豁免（waivers）都按可信交付基线（`origin/main` 或 merge-base）判断，而不是只看你当前工作区。`audit` 和 `verify` 会优先从基线读取 `.copilot-deliver.json`（`audit` 还会从基线读带期限的豁免）；一个分支不能自己给自己发豁免，或者把 `mode` 改成 `observe` 还指望本地认账。对 `audit` 来说，如果基线里还没有配置文件，工作区里的豁免和 `mode: observe` 都不作数，默认受保护路径始终生效。
+三个门禁读配置的来源并不一样，所以它们判的规则不一定相同：
+
+- **`audit`** 的权威配置（以及带期限的豁免）来自基线引用的 merge-base。一个分支不能自己给自己发豁免，或者把 `mode` 改成 `observe` 还指望本地认账。
+- **`verify`** 依次从 `origin/main`、`main` 读取要执行的检查命令，两处都没有才回退到工作区。
+- **`PreToolUse` 钩子**按你当前的检出来判断：它总是保护内置路径，再加上它在仓库根目录或当前目录找到的 `.copilot-deliver.json` 里的 `protectedPaths`；那里找不到配置就回退到默认受保护路径。钩子不读基线。
+
+对 `audit` 来说，如果基线里还没有配置文件，工作区里的豁免和 `mode: observe` 都不作数，默认受保护路径始终生效。
 
 **第一次交付时 `--bootstrap` 管到哪：** 仓库第一次交付 PR 时，基线里可能还没有 `.copilot-deliver.json`。`copilot-deliver audit --bootstrap`（别名 `--allow-missing-base-config`）就是为这个窗口准备的：
 
@@ -26,11 +32,13 @@ chapter: trust-boundaries
 - 它不放松反作弊规则。删改或削弱测试、篡改配置、手改生成物仍然是致命错误；修改或删除基线里已经存在的受保护文件也仍然是错误。
 - `audit` 会把发现分成 `anti-cheat` 和 `governance` 两类（`--json` 里有 `antiCheatOk`、`governanceOk`、`findingsByClass`）。只有 `config-not-at-base-ref` 和 `protected-path-modified` 算治理类，其余都算反作弊。
 
+**第一次交付的顺序。** 脚手架文件（`.github/`、`scripts/verify.sh`、`.copilot-deliver.json`）和 spec 只有经过评审的改动才会进入可信基线，所以先把它们落上去、让人评审。基线里还没有配置文件的那段时间，自己显式跑 bootstrap 审计再跑验证：`copilot-deliver audit --bootstrap`，然后 `copilot-deliver verify`。标准 `scripts/verify.sh`、生成的 CI workflow 和自动 Runner 调的都是不带 `--bootstrap` 的原生 `copilot-deliver audit`，都不会替你把第一次交付的那些发现降级。
+
 **对你意味着什么：** 治理文件和受保护文件的调整，走正常的人工评审流程，不要从正在交付的功能分支里改。`--bootstrap` 只用于第一次交付的窗口，不要把它当长期消音器。
 
 ## 3. 不同模型、只读的验证者
 
-Stage 3 在全新上下文里跑，只有只读工具，模型也和实现者不是一个。验证者没有写入、编辑或 shell 权限，实现者也不能自验或把验证交给会继承自己模型的子 agent。
+Stage 3 的设计是：在全新上下文里跑、只有只读工具、模型和实现者不同。验证者没有写入、编辑或 shell 权限，实现者也不能自验，或把验证交给会继承自己模型的子 agent。跨模型是需要你自己安排的前提，不是 Runner 能证明的结果——默认的 `vscode-agent` 驱动启动验证者时不带模型 ID，所以要在界面里核实真正选中的模型（见第 4 节）。
 
 只在 `vscode-agent` 驱动下，这个 profile 检查发生在 Stage 3 内部：确定性证据检查通过之后、调用验证者之前，Runner 会拿基线校验 `.github/agents/deliver-verifier.agent.md`。文件必须声明 `strict-tools-list: true`、只读 `tools`（只能是 `read`、`search`）和 `model-policy: required`。验证者 agent 故意不写死 `model:`；如果哪天写了，也必须和实现模型不同。这个检查只针对 agent 配置文件，不代表 VS Code 里实际选中的模型，所以交接时仍要在界面里确认不同的模型（见第 4 节）。
 
@@ -101,7 +109,7 @@ copilot-deliver 不写死模型名。可用模型因用户、提供商、订阅�
 ### 该跑哪个脚本
 
 - **`init` 生成的标准项目：** `scripts/verify.sh` 会先跑 `copilot-deliver audit`，再跑 `copilot-deliver verify "$@"`。你可以直接 `./scripts/verify.sh`，也可以把参数透传过去，比如 `./scripts/verify.sh --canary`。
-- **demo 仓库（`copilot-deliver-demo`）：** 唯一官方审计入口是 `node scripts/audit-gate.mjs`，CI 也是拿它和 `copilot-deliver verify --json` 搭配跑的。这个脚本内部已经调了原生的 `copilot-deliver audit --bootstrap --json`，再按上游的严重级别分类：反作弊发现会让门禁失败，只有治理类发现时只打印出来交给 `CODEOWNERS` 审阅，不拦交付（退出码 `0`）。**不要**再叠一个口径不同的审计，比如 `copilot-deliver audit --base origin/main`；两个口径不同的审计会让下一步判断很混乱。demo 的 `scripts/verify.sh` 里也带了一次原生 audit，所以在 demo 里两道门禁分别跑 `copilot-deliver verify` 和 `node scripts/audit-gate.mjs` 就好，别叠审计。
+- **demo 仓库（`copilot-deliver-demo`）：** 唯一官方审计入口是 `node scripts/audit-gate.mjs`，CI 也是拿它和 `copilot-deliver verify --json` 搭配跑的。这个脚本内部已经调了原生的 `copilot-deliver audit --bootstrap --json`，再按上游的严重级别分类：反作弊发现会让门禁失败，只有治理类发现时只打印出来交给 `CODEOWNERS` 审阅，不拦交付（退出码 `0`）。**不要**再叠一个口径不同的审计，比如 `copilot-deliver audit --base origin/main`；两个口径不同的审计会让下一步判断很混乱。demo 的 `scripts/verify.sh` 里也带了一次原生 audit，所以在 demo 里两道门禁分别跑 `copilot-deliver verify` 和 `node scripts/audit-gate.mjs` 就好，别叠审计。这个 wrapper 是 demo 仓库自己的约定，用于 demo 的 UI 运行、手动运行和 demo CI；自动 Runner 始终跑原生 `copilot-deliver audit`，不会调用这个 wrapper，所以 demo 里由 Runner 驱动的交付按原生审计判定，治理类发现照样算失败。
 
 ### 测试保护、新 E2E 测试和跳过测试的禁令
 
@@ -125,8 +133,8 @@ copilot-deliver 不写死模型名。可用模型因用户、提供商、订阅�
 | 门禁 | 靠谁执行 | 失败时怎么样 |
 | --- | --- | --- |
 | Fail-closed 门禁 | CLI、钩子、`checkpoint` | 带指引拒绝；停下运行 |
-| 基线治理 | `audit`、`verify`、钩子 | 拒绝分支本地覆盖；`--bootstrap` 只在基线没有配置时生效 |
-| 跨模型验证者 | Runner 预检、UI 交接、agent 配置校验 | 拒绝启动或拒绝批准 |
+| 基线治理 | `audit`（merge-base）、`verify`（`origin/main` → `main` → 工作区）、钩子（本地配置 + 内置保护路径） | 拒绝分支本地覆盖；`--bootstrap` 只在基线没有配置时生效 |
+| 跨模型验证者 | Stage 3 内的验证者配置校验（`vscode-agent`）、UI 交接 | 需要你自己安排的前提：交接时换一个模型，并在界面里核实 |
 | 不内置模型 ID | 配置 schema、预检、UI 模型选择器 | 没配好前拒绝无头运行；UI 里在界面确认切换 |
 | `verify` | 基线配置命令、CI 绕过检查、零测试和 canary 检查 | 任一阶段失败或出现禁用写法就退出码 `1` |
 | `audit` | merge-base 差异、AST/测试规则、受保护路径、豁免 | 反作弊发现致命；治理规则按 bootstrap/mode 处理 |

@@ -37,11 +37,13 @@ copilot-deliver 不内置默认模型 ID，因为每个人、每个提供商、�
 copilot-deliver run docs/specs/my-feature.md
 
 # 用可选的 Copilot CLI 驱动交付 GitHub Issue
-copilot-deliver run #42 --driver copilot-cli
+copilot-deliver run '#42' --driver copilot-cli
 
 # 轮询带标签的 Issue，跑一轮就退出
 copilot-deliver watch --once --label ready-for-ai
 ```
+
+> **小坑提醒**：在 POSIX shell（bash、zsh 等）里，`#` 开头会被当成注释，直接写 `copilot-deliver run #42` 的话 `#42` 会被 shell 吃掉，CLI 根本收不到 issue 编号；所以要像上面那样加引号写成 `'#42'`。
 
 `run` 可以接 spec 路径或 Issue 编号；`watch` 轮询带指定标签（默认 `ready-for-ai`）的 GitHub Issue，或者本地 specs 目录（默认 `docs/specs`，可用 `--specs-dir` 改）。已经成功、已阻塞、正在跑、在等澄清的 spec 会被跳过。
 

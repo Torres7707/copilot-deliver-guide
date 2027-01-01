@@ -6,7 +6,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "check": "astro check"
+    "check": "astro check && node scripts/check-content-parity.mjs && node scripts/check-links.mjs"
   },
   "dependencies": {
     "astro": "^7.5.8"

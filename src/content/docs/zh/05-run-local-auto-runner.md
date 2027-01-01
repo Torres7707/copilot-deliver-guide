@@ -96,7 +96,7 @@ copilot-deliver run docs/specs/my-feature.md --resume <runId> --answer "Your ans
 - **触发熔断**：和其他阻塞一样的流程——`BLOCKED.md` 提交到交付分支，开一个 `[BLOCKED]` Draft PR。
 - **没有明确的机器可读结论**：Runner 不会把它当通过，而是开一个标注「Awaiting human verifier sign-off」的 Draft PR，等人签字。
 
-PR 永远不自动合并，合并这一步始终由人把。
+PR 永远不自动合并，合并这一步始终由人来把关。
 
 ## 自动跑一圈大概多久
 

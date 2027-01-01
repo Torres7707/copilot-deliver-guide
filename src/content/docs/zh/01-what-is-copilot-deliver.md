@@ -80,6 +80,6 @@ Agent 每次只写能让失败测试变绿的最小改动，然后跑验证和�
 ## 接下来去哪
 
 - 去 [快速开始](/copilot-deliver-guide/zh/02-quickstart/) 把 copilot-deliver 装进你的项目。
-- 看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)，知道好 input 长什么样。
+- 看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)，知道一份好规格该怎么写。
 - 选跑法：[VS Code Agent UI](/copilot-deliver-guide/zh/04-run-vscode-agent-ui/) 或 [本地自动 Runner](/copilot-deliver-guide/zh/05-run-local-auto-runner/)。
 - 想弄清楚门禁怎么强制执行，看 [信任边界与门禁](/copilot-deliver-guide/zh/07-trust-boundaries-and-gates/)。

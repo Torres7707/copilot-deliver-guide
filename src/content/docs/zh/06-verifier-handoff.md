@@ -1,6 +1,6 @@
 ---
 title: 交接给只读验证者（Verifier Handoff）
-description: 为什么停在 Pending read-only verifier、UI 和 Auto-Runner 分别怎么交接、验证不通过怎么退回。
+description: 为什么停在 Pending read-only verifier、UI 和 Auto-Runner 怎么交接、证据核验与最终 SHA、验证失败怎么修，以及 demo 审计入口的差别。
 order: 6
 chapter: verifier-handoff
 ---
@@ -8,6 +8,8 @@ chapter: verifier-handoff
 # 交接给只读验证者（Verifier Handoff）
 
 每次交付到 Stage 3 都会守同一条安全底线：实现由一个**全新、只读、跑在不同模型上的验证者（verifier）**来审。交接这一步做对了，这条底线就在；做错了，它就被悄悄拆掉了。
+
+本章按 copilot-deliver v0.1.2 核对（这次核对的上游 main 和 demo 锁定的提交在这些文件上源码一致）。更早的版本可能不一样：这里的 logic 证据和更严格的 spec 检查是 v0.1.2 的行为，mock 离线运行在 v0.1.1 才修到能完整跑完。贯穿例子还是 `docs/specs/order-export.md`。demo 仓库里这个文件已经存在，**不要覆盖**；它现有的 AC-1 到 AC-4 都是靠 Playwright 和 axe 检查的 UI 验收条件。下面用到的 logic 验收条件（比如假设一条「403 时不渲染汇总和导出」）都会标明是教学假设，不属于 demo 现有 spec。
 
 ## 为什么要停在 `Pending read-only verifier`
 
@@ -17,7 +19,7 @@ chapter: verifier-handoff
 2. **不同模型**：由另一个模型选择来审 diff 和证据。
 3. **只读工具**：`deliver-verifier` 只有读取和搜索权限，不能改文件、跑 shell 命令或写提交。
 
-所以实现者绝对不能自己报 `Verdict: APPROVE`，不能用 `runSubagent` 或后台子 agent 调 `deliver-verifier`，也不能在自己的会话或 Autopilot 里内联验证——子 agent 会继承实现者的模型，神不知鬼不觉就把跨模型保证破坏了。
+所以实现者绝对不能自己报 `Verdict: APPROVE`，不能用 `runSubagent` 或后台子 agent 调 `deliver-verifier`，也不能在自己的会话或 Autopilot 里内联验证——子 agent 会继承实现者的模型，神不知鬼不觉就把跨模型保证破坏了。同样，别让只读验证者去跑 shell 命令或证据命令：测试、门禁和证据生成由实现者在交接前做完，验证者只读 spec、diff、证据清单和绑定的测试文件。
 
 ## UI 模式：你亲手交接
 
@@ -25,8 +27,8 @@ chapter: verifier-handoff
 
 1. 点聊天里的交接按钮（**Hand off to read-only deliver-verifier**），或者如果 VS Code agent 运行时弹出了 `request_agent_handoff`，确认它。
 2. 确认切到 `deliver-verifier` agent。
-3. 在 agent/模型选择器里选一个**和实现者不同的模型**。验证者 agent 故意不写死模型 ID，这一下就是你来选。
-4. 发出验证请求。验证者会读 diff、spec 和证据清单，然后给出结构化结论。
+3. 在 agent/模型选择器里选一个**和实现者不同的模型**，并确认选择器已经显示这个模型。验证者配置故意不写死模型 ID，这一下就是你选，界面选中的才是实际生效的。
+4. 发出验证请求。验证者会读 diff、spec、证据清单和绑定的测试文件，然后给出结构化结论。
 
 如果没出现交接按钮，先检查是不是在普通交互模式下用的 `deliver` 自定义 agent（不是 Autopilot），以及 `chat.agentHost.handoffs.enabled` 有没开启；改完设置要新开一个聊天。实在不行就手开一个新聊天，选 `deliver-verifier`、选不同模型，让它审 diff 和证据。
 
@@ -35,38 +37,123 @@ chapter: verifier-handoff
 无头模式下，Runner 自己把交接做完：
 
 - Stage 3 开一个**全新会话**（绝不接着实现者会话继续）。
-- 用 `runner.verifierModel` 调验证者，它必须和 `runner.implementerModel` 不同。
-- Stage 0 之前先校验证者配置（profile），并在本次验证调用里禁掉可写工具。
-- 验证前后给 worktree 做快照。如果验证者改了任何文件，Runner 会抛信任边界错误，而不是接受结果。
+- 用 `runner.verifierModel` 调验证者，它必须和 `runner.implementerModel` 不同；这对模型在 Stage 0 之前就校验（缺值报 `ConfigError`，忽略大小写和首尾空白后重名报 `TrustBoundaryError`）。
+- Stage 3 的顺序是：先生成确定性证据，证据不是全部 verified 就直接阻塞；**只有 driver 是 `vscode-agent` 时**才校验验证者配置（profile）；给 worktree 做快照；用只读方式调验证者；再快照一次，有任何变化都拒绝接受。
+- `CHANGES_REQUESTED` 结论会变成阻塞结果；没有机器可读结论则变成等人工签字的 Draft PR。
 
-你这边没什么可点的：交接自动完成，结果会出现在运行结果、日志和 PR 里。
+### Profile 校验与快照防线
+
+只有 `vscode-agent` 驱动会跑 profile 校验，而且是在 Stage 3 里、调验证者之前（不是 Stage 0 之前）。它会检查 worktree 里的 `.github/agents/deliver-verifier.agent.md`：文件存在、和基线一致（不一致就拒绝），YAML frontmatter 必须有 `strict-tools-list: true` 和 `model-policy: required`，`tools` 只允许 `read` 和 `search`，如果写了 `model` 就不能和实现者模型相同。`copilot-cli` 和 `mock` 不走这项 profile 检查；`copilot-cli` 通过 `--deny-tool` 禁用写入和 shell 工具，`mock` 只是模拟。
+
+调验证者前后，Runner 会给 worktree 的状态、忽略文件和内容哈希做快照。握手目录 `.copilot-deliver/stages/`、`.copilot-deliver/signals/`、`.copilot-deliver/state/`、`.copilot-deliver/logs/` 和 `.copilot-deliver/hooks/` 会被排除，免得 Runner 自己的协调文件触发误报。其他内容都算在内——包括 `.copilot-deliver/evidence/` 和受版本控制或被忽略的文件——验证者只要改了任何一处，Runner 就抛 `TrustBoundaryError`，而不是接受结果。
+
+和第 5 章一样要记住：默认的 `vscode-agent` 驱动发的是 `code chat -m deliver-verifier`（`-m` 是模式/agent 名，不是模型），不会把配置的模型作为 CLI 参数传下去。配置里的两个模型会被校验并写进 PR 正文，但这本身不能证明实际切换了模型。请在这次运行使用的 VS Code 聊天里确认实际模型，或者改用会把 `--model` 显式传下去的 `--driver copilot-cli`。
+
+你这边没什么可点的：交接自动完成，结果会出现在运行结果、日志和 PR 里。如果 Stage 3 根本没产出机器可读的结论，这次运行仍会报告 `status: succeeded` 并退出 0，但它开的是一个标题为 `[Awaiting Verifier Sign-off] ...` 的 **Draft** PR，正文带等人签字横幅。成功只表示流水线跑完了，不等于批准；一定要检查 PR 和验证者摘要。
 
 ## 验证者会报告什么
 
 验证者会输出：
 
-- `Verdict: APPROVE` 或 `Verdict: CHANGES_REQUESTED`。
+- `Verdict: APPROVE` 或 `Verdict: CHANGES_REQUESTED`（结论行或 JSON）。
 - 一张逐条对 AC 的证据表：`| AC | Test | Screenshot | Status | Notes |`。
+- 不超过五条短句的最小可视化摘要，说明范围和改动行为，必要时附一段简短流程或文件影响图。
 - 按严重程度排序的发现（`blocker`、`major`、`minor`），带文件路径和行号。
-- 合并风险评级和回滚建议。
+- 合并风险评级（`LOW`、`MEDIUM` 或 `HIGH`）和理由，以及回滚建议。
 
-哪条 AC 没有具体的通过测试或产物证据，就会被标成 `UNVERIFIED`。只要有 AC 是 `UNVERIFIED` 或失败，结论就必须是 `CHANGES_REQUESTED`。
+哪条 AC 没有具体的通过测试或产物证据，就会被标成 `UNVERIFIED`。只要有 AC 是 `UNVERIFIED` 或失败，结论就必须是 `CHANGES_REQUESTED`。验证者还会检查范围、工作树是否干净，以及**测试断言本身**：测试标题里只带 `AC-n`、断言却没覆盖这条 AC 的行为，不算证据。这也是验证者保持只读、不需要 shell 的原因：spec、diff 和做好的证据清单都由实现者提供。
+
+## 证据从哪里来、怎么核验
+
+证据模式由冻结的 spec 决定。`ui` 验收条件（默认）需要通过的 Playwright 测试、带 SHA-256 哈希的截图（demo 跑桌面 1440x900 和手机 390x844 两个视口），以及 axe 零违规。`logic` 验收条件——用 `[logic] [sources: ...]` 声明，写法看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)——需要完整测试标题里含 `AC-n` 的通过单测/组件测试，还要有达到配置行/分支阈值的覆盖率报告。demo 现有的 `order-export.md` 只有 UI 验收条件；假设加上 403 那条 logic 验收条件，还得在 `evidence.unit` 里配好单测报告和覆盖率，并写一条真的断言 403 行为的测试。
+
+测试和门禁跑完之后、交接之前，由实现者生成证据：
+
+```sh
+copilot-deliver evidence --spec docs/specs/order-export.md
+```
+
+它会写出 `.copilot-deliver/evidence/evidence.json` 和 `pr-evidence-table.md`（或配置里的 `evidence.outputDir`），打印 AC 表；只有 `failed` 和 `unverified` 都为 0 才退出 0。清单会绑定 `specSha256`、提交 SHA、截图的哈希；有 logic 证据时还绑定归档的单测报告和覆盖率报告哈希。
+
+然后独立核验这份清单：
+
+```sh
+copilot-deliver evidence --check --spec docs/specs/order-export.md
+```
+
+`--check` 会把清单里的 `commitSha` 和 `HEAD`（或显式传的 `--commit-sha "$(git rev-parse HEAD)"`）对比，检查每张截图路径都在仓库内且内容哈希仍等于记录值；有 logic 证据时还会重新解析归档的单测和覆盖率报告，按 spec 和配置重算测试数、绑定测试名、覆盖率百分比、阈值、范围、证据模式和状态。显式钉住的 `--spec` 必须在 `HEAD` 里有提交，而且和工作区文件一致。所有检查都过才退出 0。demo 里还有 `node scripts/verify-evidence.mjs`，独立复查提交 SHA、截图和汇总计数；原生的 `--check` 额外做 logic 证据重算。
+
+### 最终提交 SHA 的坑
+
+自动 Runner 里，Stage 3 是在 Runner 做**最终提交之前**生成证据的。如果 worktree 还有未提交改动，Runner 会在验证之后才提交（`feat(deliver): ...`），所以清单里的 `commitSha` 可能指向上一个 `HEAD`，而不是最终交付提交。跑完之后，去交付分支/worktree 确认最终提交，在这个提交上重新生成证据，再跑一次 `--check`：
+
+```sh
+copilot-deliver evidence --spec docs/specs/order-export.md --commit-sha "$(git rev-parse HEAD)"
+copilot-deliver evidence --check --spec docs/specs/order-export.md --commit-sha "$(git rev-parse HEAD)"
+```
+
+不要手改 `evidence.json` 来凑 SHA。用真实报告重新生成，哈希和计数才会和最终提交一致。证据输出在 gitignore 的 `.copilot-deliver/` 下，不随改动提交，PR 正文里带的是证据表。
 
 ## 验证不通过怎么办：退回实现
 
 ### UI 模式
 
 1. **发现失败**：读验证者的结论行和发现项，重点看证据表里的 `UNVERIFIED` AC 和 `blocker` 级发现。
-2. **回到实现会话**（同一份 spec 的 `deliver` agent 会话）：逐条处理发现，补测试或修测试、改业务代码、重新生成证据，再跑一遍 `copilot-deliver verify` 和 `copilot-deliver audit`。
+2. **回到实现会话**（同一份 spec 的 `deliver` agent 会话）：逐条处理发现，补测试或修测试、改业务代码、重新生成证据，再跑一遍门禁和证据检查。
 3. **再交接给一个全新的验证会话**，还是选不同模型。别在旧的验证聊天里继续，也别让实现者自己批准自己的修改。
 
 ### Auto-Runner
 
-- `CHANGES_REQUESTED` 会被当成阻塞处理：Runner 记录阻塞，在交付 worktree 里写 `BLOCKED.md` 并提交到交付分支，然后开一个 `[BLOCKED] ...` Draft PR，说明哪个门禁没过、验证者发现了什么。
-- 你是通过 PR 正文和 `BLOCKED.md` 知道哪里没过的；运行结果或生成的日志（`copilot-deliver logs --errors`）也能提供上下文。
-- 看完 Draft 分支后修问题（或者需求本身不对就改 spec），再开一次新运行或挽救这个交付分支。修完的交付必须重新经过一轮全新验证会话。
+- `CHANGES_REQUESTED` 会被当成阻塞处理：Runner 记录阻塞，在交付 worktree 里写 `BLOCKED.md` 并提交到交付分支，然后开一个 `[BLOCKED] ...` Draft PR，说明哪个门禁没过、验证者发现了什么。Stage 3 的确定性证据检查没过也会这样阻塞。
+- 你是通过 PR 正文和 `BLOCKED.md` 知道哪里没过的；运行结果或生成的日志（`copilot-deliver logs --errors`）也能提供上下文，日志细节看 [排查清单](/copilot-deliver-guide/zh/08-troubleshooting/)。
+- 看完 Draft 分支后修问题（或者需求本身不对，走人工评审改 spec），再开一次新运行或挽救这个交付分支。修完的交付必须重新经过一轮全新验证会话。
 
-如果 Stage 3 根本没产出机器可读的结论，Auto-Runner 不会把它升级成通过：它会开一个标注 **Awaiting human verifier sign-off** 的 Draft PR，让人亲自看。
+### 两种模式共用的修复闭环
+
+1. 在实现上下文里修失败的行为；缺验收测试或证据就补上，不要弱化已有测试、加 skip，或在没有人工批准时改冻结的 spec 和契约。
+2. 重跑门禁：`copilot-deliver verify` 跑配置里的检查，`copilot-deliver audit` 审计基线差异；在 demo 里则改用下面的 demo 审计入口。
+3. 提交修复，在最终提交上重新生成证据，再跑 `copilot-deliver evidence --check --spec docs/specs/order-export.md`，确认清单里的 `commitSha` 等于 `git rev-parse HEAD` 且哈希都通过。
+4. 换一个全新的、不同模型的只读验证者重新交接（或者让自动 Runner 重新跑一轮全新 Stage 3）。别复用旧的验证对话；结论是 `CHANGES_REQUESTED` 或没有结论时，绝不合并。
+
+### demo 的审计入口不一样
+
+普通项目的修复闭环跑 `copilot-deliver verify` 和 `copilot-deliver audit`。demo 里唯一的官方审计入口是：
+
+```sh
+node scripts/audit-gate.mjs
+```
+
+这个脚本会跑原生的 `copilot-deliver audit --bootstrap --json`，再套用上游自己的 `evaluateAuditGate(report, { allowGovernanceOnly: true })`：反作弊发现是致命的，而 `protected-path-modified`（改到 `.github/`、`tests/e2e/` 之类）这种治理类发现只打印出来给 CODEOWNERS 审阅，不阻塞合法交付。别在它上面再叠 `copilot-deliver audit` 或 `./scripts/verify.sh`——`scripts/verify.sh` 自己就跑了 `audit` 再跑 `verify`，叠上去等于做第二次审计。demo 里跑 `copilot-deliver verify` 加 `node scripts/audit-gate.mjs`，然后生成证据并 `--check`。
+
+## 反例：一条 `UNVERIFIED` 就够拒了
+
+假设这份假设的订单导出交付有汇总栏和基于 `GET /api/orders` 的客户端 CSV 导出，实现者已经跑过 Stage 3 的证据生成，但验证者发现 AC-2 在清单里没有绑定任何截图或下载产物，于是把 AC-2 标成 `UNVERIFIED`。报告大致长这样：
+
+```markdown
+Verdict: CHANGES_REQUESTED
+
+| AC | Test | Screenshot | Status | Notes |
+| --- | --- | --- | --- | --- |
+| AC-1 | AC-1 summary bar shows visible totals | ac1-summary-desktop.png, ac1-summary-mobile.png | VERIFIED | 0 axe violations |
+| AC-2 | AC-2 export downloads visible orders | (none) | UNVERIFIED | evidence.json 里没有绑定到 AC-2 的截图或下载产物 |
+| AC-3 | AC-3 CSV quoting handles commas and newlines | ac3-quoting.png | VERIFIED | 0 axe violations |
+| AC-4 | AC-4 export disabled when no rows are visible | ac4-empty.png | VERIFIED | 0 axe violations |
+
+发现：
+- blocker：AC-2 没有具体产物证据；E2E 测试只断言按钮存在（tests/e2e/order-export.spec.ts:22，src/components/ExportButton.tsx:14）。
+- major：没有任何 Playwright 测试断言下载流程。
+
+合并风险：MEDIUM——只涉及客户端导出，没有 schema 或数据迁移；回滚方式是 revert 交付提交或关闭 PR。
+
+摘要（最多 5 条）：
+- 用 GET /api/orders 在订单列表上方加汇总栏。
+- 客户端导出当前可见行的 CSV。
+- AC-2 缺绑定截图和下载断言，标为 UNVERIFIED。
+- 改动在 spec 范围内，没有改契约或 schema。
+- 合并前需要补新证据并重新过一轮全新验证。
+```
+
+因为 AC-2 是 `UNVERIFIED`，结论必须是 `CHANGES_REQUESTED`，即使 `verify` 和 `audit` 都过了、手动点一下也许多半能用。修复办法是让实现者补上缺的断言和产物，在最终提交上重新生成证据、跑 `--check`，再重新交接。不要反过来让只读验证者执行 shell 命令去证明。
 
 ## 交接的成本差别
 

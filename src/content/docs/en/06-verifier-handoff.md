@@ -1,6 +1,6 @@
 ---
 title: "Verifier Handoff"
-description: "Understand the Pending read-only verifier stop, how UI and auto-runner modes hand off to a different model, and how failed verification returns to implementation."
+description: "Understand the Pending read-only verifier stop, UI and auto-runner handoffs on a different model, evidence integrity checks, failed-verification fixes, and demo audit differences."
 order: 6
 chapter: verifier-handoff
 ---
@@ -8,6 +8,8 @@ chapter: verifier-handoff
 # Verifier Handoff
 
 Every delivery ends Stage 3 with the same safety property: the implementation is reviewed by a **fresh, read-only verifier running on a different model** from the implementer. The handoff is where that property is either preserved or accidentally defeated.
+
+This chapter follows copilot-deliver v0.1.2 (the upstream main branch checked for this guide and the commit pinned by the demo have the same source for these files). Older versions may differ: logic evidence and the stricter spec checks described here are v0.1.2 behavior, and the offline mock run was fixed to complete in v0.1.1. The running example is `docs/specs/order-export.md`. In the demo repository that file already exists and must not be overwritten; its AC-1 through AC-4 are UI criteria checked with Playwright and axe. Any logic criterion used below (for example, a hypothetical rule that a 403 response must not render the summary or export control) is marked as a teaching assumption, not part of the demo's existing spec.
 
 ## Why implementation stops at `Pending read-only verifier`
 
@@ -17,7 +19,7 @@ The implementer has full context of what it wrote and why. Asking it to verify i
 2. **Different model** — a model from a separate choice reviews the diff and evidence.
 3. **Read-only tools** — `deliver-verifier` only has read and search access; it cannot edit files, run shell commands, or write commits.
 
-For these reasons, the implementer must never self-report `Verdict: APPROVE`, must never invoke `deliver-verifier` via `runSubagent` or a background subagent, and must never run verification inline inside its own session or an Autopilot run. A subagent inherits the implementer's model, which silently defeats the distinct-model guarantee.
+For these reasons, the implementer must never self-report `Verdict: APPROVE`, must never invoke `deliver-verifier` via `runSubagent` or a background subagent, and must never run verification inline inside its own session or an Autopilot run. A subagent inherits the implementer's model, which silently defeats the distinct-model guarantee. Likewise, do not ask the read-only verifier to run shell commands or evidence commands: the implementer runs tests, gates, and evidence generation before the handoff, and the verifier only reads the spec, diff, manifest, and test files.
 
 ## Handoff in VS Code Agent UI
 
@@ -25,8 +27,8 @@ When the `deliver` agent reaches the end of Stage 3, it reports `Pending read-on
 
 1. Use the handoff button (**Hand off to read-only deliver-verifier**) in the chat, or accept the `request_agent_handoff` prompt if the VS Code agent runtime offers it.
 2. Confirm the switch to the `deliver-verifier` agent.
-3. In the agent/model picker, select a **different model** from the one the implementer used. The verifier agent deliberately pins no model id, so this selection is yours to make.
-4. Send the verification request. The verifier reads the diff, the spec, and the evidence manifest, then emits a structured verdict.
+3. In the agent/model picker, select a **different model** from the one the implementer used and confirm the picker now shows it. The verifier profile deliberately pins no model id, so this selection is yours to make; the UI selection is what actually takes effect.
+4. Send the verification request. The verifier reads the diff, the spec, the evidence manifest, and the bound test files, then emits a structured verdict.
 
 If no handoff button appears, check that you are running the `deliver` custom agent in normal interactive mode (not Autopilot) and that `chat.agentHost.handoffs.enabled` is enabled; after changing that setting, open a new chat. As a fallback, open a fresh chat, select `deliver-verifier`, choose a different model, and ask it to review the diff and evidence.
 
@@ -35,42 +37,127 @@ If no handoff button appears, check that you are running the `deliver` custom ag
 In headless mode the runner performs the handoff itself:
 
 - It starts a **fresh session** for Stage 3 (never resuming the implementer session).
-- It invokes the verifier with `runner.verifierModel`, which must differ from `runner.implementerModel`.
-- It verifies the verifier profile before Stage 0 and denies write-capable tools for the verification invocation.
-- It snapshots the worktree before and after verification. If the verifier changed any file, the runner throws a trust-boundary error instead of accepting the result.
+- It invokes the verifier with `runner.verifierModel`, which must differ from `runner.implementerModel`; that pair is validated before Stage 0 (`ConfigError` when missing, `TrustBoundaryError` when equal ignoring case and surrounding whitespace).
+- Stage 3 runs in this order: generate deterministic evidence and block if it is not all verified; check the verifier profile **only when the driver is `vscode-agent`**; snapshot the worktree; invoke the verifier read-only; snapshot the worktree again and reject any change.
+- A `CHANGES_REQUESTED` verdict becomes a blocked outcome; a missing machine-readable verdict becomes a draft PR awaiting human sign-off.
 
-There is nothing to click: the handoff is automatic, and the outcome appears in the run result, logs, and pull request.
+### Profile check and snapshot guard
+
+Only the `vscode-agent` driver runs the profile check, and it runs inside Stage 3 before verification (not before Stage 0). It requires `.github/agents/deliver-verifier.agent.md` in the worktree, rejects it if it differs from the base ref, validates the YAML frontmatter (`strict-tools-list: true`, `model-policy: required`), allows only `read` and `search` in `tools`, and rejects a pinned `model` equal to the implementer model. The `copilot-cli` and `mock` drivers skip this profile check; `copilot-cli` receives `--deny-tool` flags for write and shell tools, while `mock` is only a simulation.
+
+Before and after the verifier call, the runner snapshots worktree status, ignored files, and content hashes. The handshake directories `.copilot-deliver/stages/`, `.copilot-deliver/signals/`, `.copilot-deliver/state/`, `.copilot-deliver/logs/`, and `.copilot-deliver/hooks/` are excluded so the runner's own coordination files do not trip the comparison. Everything else is included—including `.copilot-deliver/evidence/` and tracked or ignored files—and any change by the verifier raises `TrustBoundaryError` instead of accepting the result.
+
+As in Chapter 05, remember that the default `vscode-agent` driver sends `code chat -m deliver-verifier` (mode/agent, not model) and does not pass the configured model as a CLI flag. The configured pair is validated and recorded in the PR body, but that alone does not prove the model switched. Confirm the actual model in the VS Code chat used for the run, or use `--driver copilot-cli`, which passes `--model` explicitly.
+
+There is nothing to click: the handoff is automatic, and the outcome appears in the run result, logs, and pull request. If Stage 3 produced no machine-readable verdict at all, the run still reports `status: succeeded` and exits 0, but it opens a **draft** PR titled `[Awaiting Verifier Sign-off] ...` with an awaiting-human-sign-off banner. Success means the pipeline finished, not that approval was granted; inspect the PR and verifier summary.
 
 ## What the verifier reports
 
 The verifier emits:
 
-- `Verdict: APPROVE` or `Verdict: CHANGES_REQUESTED`.
+- `Verdict: APPROVE` or `Verdict: CHANGES_REQUESTED` (as a verdict line or JSON).
 - An evidence table mapping every acceptance criterion: `| AC | Test | Screenshot | Status | Notes |`.
+- A minimal visual summary of at most five short bullets covering scope and changed behavior, plus a concise flow or file-impact map when helpful.
 - Findings ranked by severity (`blocker`, `major`, `minor`) with file paths and line references.
-- A merge danger rating and rollback guidance.
+- A merge danger rating (`LOW`, `MEDIUM`, or `HIGH`) with reasons, and rollback guidance.
 
-A criterion without concrete passing test or artifact evidence is marked `UNVERIFIED`. If any criterion is `UNVERIFIED` or failed, the verdict must be `CHANGES_REQUESTED`.
+A criterion without concrete passing test or artifact evidence is marked `UNVERIFIED`. If any criterion is `UNVERIFIED` or failed, the verdict must be `CHANGES_REQUESTED`. The verifier also checks scope, working-tree cleanliness, and the **test assertions** themselves: a test whose title merely contains `AC-n` but does not assert the criterion's behavior is not evidence. This is why the verifier is read-only and needs no shell: the implementer supplies the spec, the diff, and the finished evidence manifest.
+
+## Evidence and its integrity check
+
+Evidence mode comes from the frozen spec. A `ui` criterion (the default) needs a passing Playwright test, screenshots with recorded SHA-256 hashes (the demo runs desktop 1440x900 and mobile 390x844), and zero axe violations. A `logic` criterion—declared with `[logic] [sources: ...]`, see [Write a Spec](/copilot-deliver-guide/en/03-write-a-spec/) — needs a passing unit/component test whose full title contains `AC-n`, plus a coverage report meeting the configured line and branch thresholds. The demo's existing `order-export.md` is UI-only; a hypothetical logic criterion such as the 403 rule would also need unit report/coverage settings under `evidence.unit` and a test that actually asserts the 403 behavior.
+
+Run evidence generation after the tests and gates, before the handoff:
+
+```sh
+copilot-deliver evidence --spec docs/specs/order-export.md
+```
+
+This writes `.copilot-deliver/evidence/evidence.json` and `pr-evidence-table.md` (or the configured `evidence.outputDir`), prints the AC table, and exits 0 only when `failed` and `unverified` are both zero. The manifest binds `specSha256`, the commit SHA, screenshot hashes, and—when logic evidence exists—archived unit-test and coverage report hashes.
+
+Then verify the manifest independently:
+
+```sh
+copilot-deliver evidence --check --spec docs/specs/order-export.md
+```
+
+`--check` compares the manifest's `commitSha` with `HEAD` (or an explicit `--commit-sha "$(git rev-parse HEAD)"`), checks every screenshot path stays inside the repository and still hashes to the recorded value, and for logic evidence re-parses the archived unit and coverage reports to recompute test counts, bound test names, coverage percentages, thresholds, scope, evidence mode, and status from the spec and config. A pinned `--spec` must be committed at `HEAD` and match the working file. The command exits 0 only when all checks pass. The demo also ships `node scripts/verify-evidence.mjs`, which independently re-checks commit SHA, screenshots, and summary counts; the native `--check` adds the logic evidence recomputation.
+
+### The final commit SHA trap
+
+In auto-runner mode, Stage 3 generates evidence **before** the runner's final commit. If the worktree has uncommitted changes, the runner commits them after verification (`feat(deliver): ...`), so the manifest's `commitSha` can point to the previous `HEAD`, not the final delivery commit. After the run, use the delivery branch/worktree, confirm the final commit, regenerate evidence on that commit, and run `--check` again:
+
+```sh
+copilot-deliver evidence --spec docs/specs/order-export.md --commit-sha "$(git rev-parse HEAD)"
+copilot-deliver evidence --check --spec docs/specs/order-export.md --commit-sha "$(git rev-parse HEAD)"
+```
+
+Do not hand-edit `evidence.json` to fix the SHA. Regenerate it from the real reports so hashes and counts stay consistent with the final commit. Evidence output lives under gitignored `.copilot-deliver/`, so it is not committed with the change; the PR body carries the table.
 
 ## When verification fails: returning to implementation
 
 ### In VS Code Agent UI
 
-1. **Discover the failure:** read the verifier's verdict line and findings. Look for `UNVERIFIED` acceptance criteria and any `blocker` findings in the evidence table.
-2. **Return to the implementation session** (the `deliver` agent session for the same spec). Address each finding: add or fix tests, fix production code, regenerate evidence, and re-run `copilot-deliver verify` and `copilot-deliver audit`.
+1. **Discover the failure:** read the verifier's verdict line and findings. Look for `UNVERIFIED` acceptance criteria and `blocker` findings in the evidence table.
+2. **Return to the implementation session** (the `deliver` agent session for the same spec). Address each finding: add or fix tests, fix production code, regenerate evidence, and re-run the gates and evidence check.
 3. **Hand off again to a fresh verifier session** on a different model. Do not continue in the old verifier chat, and do not ask the implementer to approve its own fix.
 
 ### In the Local Auto-Runner
 
-- A `CHANGES_REQUESTED` verdict is treated as a blocked outcome: the runner records the blocker, writes `BLOCKED.md` in the delivery worktree, commits it to the delivery branch, and opens a draft PR (`[BLOCKED] ...`) describing the failed gate and verifier finding.
-- The PR body and `BLOCKED.md` are how you discover what failed. Inspect the run result or the generated logs (`copilot-deliver logs --errors`) for context.
-- Review the draft branch, fix the findings (or adjust the spec if the requirement itself was wrong), and start a new run or revive the delivery branch. A fixed delivery must go through a fresh verifier session again.
+- A `CHANGES_REQUESTED` verdict is treated as a blocked outcome: the runner records the blocker, writes `BLOCKED.md` in the delivery worktree, commits it to the delivery branch, and opens a draft PR (`[BLOCKED] ...`) describing the failed gate and verifier finding. A failed deterministic evidence check in Stage 3 also blocks this way.
+- The PR body and `BLOCKED.md` are how you discover what failed. Inspect the run result or the generated logs (`copilot-deliver logs --errors`) for context; see [Troubleshooting](/copilot-deliver-guide/en/08-troubleshooting/) for log details.
+- Review the draft branch, fix the findings (or adjust the spec through human review if the requirement itself was wrong), and start a new run or revive the delivery branch. A fixed delivery must go through a fresh verifier session again.
 
-If Stage 3 produced no machine-readable verdict at all, the auto-runner does not upgrade it to approval: it opens a draft PR marked **Awaiting human verifier sign-off** so a person can review manually.
+### Fix loop in both modes
+
+1. Fix the failing behavior in the implementation context; add the missing acceptance test or evidence instead of weakening existing tests, adding skips, or editing frozen specs and contracts without human approval.
+2. Re-run the gates. Run `copilot-deliver verify` for the configured commands and `copilot-deliver audit` for the baseline diff audit; in the demo, use the demo audit entry below instead.
+3. Commit the fix, regenerate evidence on the final commit, and run `copilot-deliver evidence --check --spec docs/specs/order-export.md`. Confirm the manifest's `commitSha` equals `git rev-parse HEAD` and the hashes pass.
+4. Hand off to a new, fresh read-only verifier on a different model (or let the auto-runner run a fresh Stage 3). Never reuse the old verifier conversation, and never merge while the verdict is `CHANGES_REQUESTED` or missing.
+
+### Demo audit differs from a plain project
+
+In a plain project, the fix loop runs `copilot-deliver verify` and `copilot-deliver audit`. In the demo, the only official audit entry point is:
+
+```sh
+node scripts/audit-gate.mjs
+```
+
+That script runs the native `copilot-deliver audit --bootstrap --json` and applies upstream's own `evaluateAuditGate(report, { allowGovernanceOnly: true })`: anti-cheat findings are fatal, while governance-only findings such as `protected-path-modified` on `.github/` or `tests/e2e/` are printed for CODEOWNERS review and do not block a legitimate delivery. Do not also run `copilot-deliver audit` or `./scripts/verify.sh` on top of it—`scripts/verify.sh` itself runs `audit` then `verify`, so stacking them performs a second audit. For the demo, run `copilot-deliver verify` plus `node scripts/audit-gate.mjs`, then evidence generation and `--check`.
+
+## Counterexample: one `UNVERIFIED` AC is enough
+
+Assume the hypothetical order-export delivery has a summary bar and a client-side CSV export built on `GET /api/orders`, the implementer has run Stage 3 evidence generation, but the verifier finds no screenshot or download artifact bound to AC-2 in the manifest and marks AC-2 `UNVERIFIED`. The verifier's report could look like this:
+
+```markdown
+Verdict: CHANGES_REQUESTED
+
+| AC | Test | Screenshot | Status | Notes |
+| --- | --- | --- | --- | --- |
+| AC-1 | AC-1 summary bar shows visible totals | ac1-summary-desktop.png, ac1-summary-mobile.png | VERIFIED | 0 axe violations |
+| AC-2 | AC-2 export downloads visible orders | (none) | UNVERIFIED | no screenshot or download artifact bound to AC-2 in evidence.json |
+| AC-3 | AC-3 CSV quoting handles commas and newlines | ac3-quoting.png | VERIFIED | 0 axe violations |
+| AC-4 | AC-4 export disabled when no rows are visible | ac4-empty.png | VERIFIED | 0 axe violations |
+
+Findings:
+- blocker: AC-2 has no concrete artifact evidence; the E2E test only checks that the button exists (tests/e2e/order-export.spec.ts:22, src/components/ExportButton.tsx:14).
+- major: the download flow is not asserted in any Playwright test.
+
+Merge danger: MEDIUM - client-side export only, no schema or data migration; rollback by reverting the delivery commit or closing the PR.
+
+Summary (at most 5 bullets):
+- Adds a summary bar above the order list using GET /api/orders.
+- Adds client-side CSV export of currently visible rows.
+- AC-2 lacks a bound screenshot and download assertion; marked UNVERIFIED.
+- Scope stays inside the spec; no contract or schema changes.
+- Needs new evidence and a fresh verifier pass before merge.
+```
+
+Because AC-2 is `UNVERIFIED`, the verdict must be `CHANGES_REQUESTED`, even though `verify` and `audit` passed and the app may work manually. The fix is to have the implementer add the missing assertion and artifact, regenerate evidence on the final commit, run `--check`, and hand off again. Do not tell the read-only verifier to run shell commands to prove it.
 
 ## The cost of manual handoff vs. automation
 
-In UI mode, the handoff has a human cost: you must notice the stop, confirm the switch, remember to select a different model, and carry enough context to judge the verifier's findings. It is a few clicks and a short wait, but it is easy to skip the model switch—which is exactly what the stop exists to prevent.
+In UI mode, the handoff has a human cost: you must notice the stop, confirm the switch, remember to select a different model, and carry enough context to judge the verifier's findings. It is a few clicks and a short wait (experience estimate, usually minutes), but it is easy to skip the model switch—which is exactly what the stop exists to prevent.
 
 In Auto-Runner mode, that entire step is scripted: a fresh verifier session is created with `runner.verifierModel`, and the verdict drives the PR outcome. The trade-off is that a failed verification produces a blocked draft PR and `BLOCKED.md` rather than a conversational loop, so a human still decides how to proceed.
 

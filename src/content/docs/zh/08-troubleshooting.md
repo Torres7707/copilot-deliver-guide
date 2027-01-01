@@ -86,7 +86,7 @@ Run 的 `status` 有 `pending`、`running`、`awaiting_clarification`、`blocked
 
 ## 三类处置示例：等澄清、契约冲突、验证失败
 
-下面的例子统一用 `docs/specs/order-export.md`。UI/手动方式的 checkpoint 用手写的运行编号 `feat-order-export`；自动 Runner 会生成自己的真实编号，比如 `order-export-m3x9k2-a1b2c3`，恢复时从它的 `--json` 输出里读 `state.runId` 并用那个值——不要拿手写的 UI 编号去 `--resume`。`docs/specs/order-export.md` 在 demo 仓库里已经存在，别覆盖它；它的客户端基于 `GET /api/orders`，Error 状态写明 403 时不渲染汇总和导出控件。
+下面的例子统一用 `docs/specs/order-export.md`。UI/手动方式的 checkpoint 用手写的运行编号 `feat-order-export`；UI 模式是人在聊天里回答 agent，不走 `--resume`。只有自动 Runner 的运行才用 `--resume` 恢复：自动 Runner 会生成自己的运行编号，比如 `order-export-m3x9k2-a1b2c3`，恢复时从它的 `--json` 输出里读 `state.runId` 并用那个值。`docs/specs/order-export.md` 在 demo 仓库里已经存在，别覆盖它；它的客户端基于 `GET /api/orders`，Error 状态写明 403 时不渲染汇总和导出控件。
 
 ### 1. 等澄清（不是失败）
 
@@ -103,9 +103,9 @@ copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2
   --answer "GET /api/orders 返回 403 时不渲染汇总和导出，和 spec 的 Error 状态一致。"
 ```
 
-`--resume` 需要该运行编号对应的状态文件，所以只能用自动 Runner 真正生成的那个编号。手写编号（比如 `feat-order-export`）没有状态文件，除非确实是自动 Runner 那次运行留下的。
+`--resume` 是自动 Runner 的恢复方式：它会按运行编号读取保存好的状态文件，所以请传自动 Runner 在 `--json` 输出里给出的 `state.runId`。UI 模式不需要 `--resume`，直接回到聊天里回答 agent。
 
-**UI/手动模式：在聊天里答复。** 这种模式下 Agent 用 `checkpoint` 记下澄清状态和问题数组，例如：
+**UI/手动模式：人在聊天里回答 agent。** 这种模式下 Agent 用 `checkpoint` 记下澄清回执和问题数组，例如：
 
 ```sh
 copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clarification \
@@ -114,13 +114,13 @@ copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clar
   --spec docs/specs/order-export.md
 ```
 
-UI 模式下单独跑的 `checkpoint` 不一定留下状态文件，所以可能根本没有编号可以 `--resume`；Agent 就在当前会话里继续并回答问题。手写的 UI 编号只用于这份 checkpoint 回执，别把它当成自动 Runner 运行的 `--resume` 值。
+这条 `checkpoint` 调用只记录回执和问题；你读完问题后在聊天里回复 agent，agent 在当前会话里继续。`--resume` 只用于自动 Runner 的运行，UI 模式回到聊天即可。手写的 UI 编号只用于这份 checkpoint 回执。
 
 （这是演示情境，不是 demo spec 里待补的条目；假设 Stage 0 对 403 状态发问，问题里列互斥选项、推荐项和风险：推荐「不渲染汇总和导出」，和 demo spec 的 Error 状态一致；另一项是「渲染空汇总并禁用导出」。）
 
-读懂问题、把歧义答掉，然后按上面说的方式恢复运行。
+读懂问题、把歧义答掉：自动 Runner 模式按上面的方式用 `--resume` 恢复，UI 模式则在聊天里回复 agent。
 
-`--resume` 配 `--answer` 会记录答复并**重新从 Stage 0 开始**，提示里会带上之前的问题和你的回答；Stage 0 仍可能判断还需要再问一轮。Issue 触发的运行由 `watch` 自动接澄清回复，默认只认 Issue 作者；`runner.allowedAnswerAuthors` 非空时会**替代**这个默认规则：只认名单里的作者，Issue 作者不在名单里就不再被接受。其他人的评论一律忽略。
+自动 Runner 模式下，`--resume` 配 `--answer` 会记录答复并**重新从 Stage 0 开始**，提示里会带上之前的问题和你的回答；Stage 0 仍可能判断还需要再问一轮。Issue 触发的运行由 `watch` 自动接澄清回复，默认只认 Issue 作者；`runner.allowedAnswerAuthors` 非空时会**替代**这个默认规则：只认名单里的作者，Issue 作者不在名单里就不再被接受。其他人的评论一律忽略。
 
 ### 2. 冻结契约冲突
 
@@ -132,7 +132,7 @@ copilot-deliver checkpoint --run feat-order-export --stage 2 --status contract_c
   --spec docs/specs/order-export.md
 ```
 
-这条命令会写出问题类型为 `contract-conflict` 的 `BLOCKED.md`，有状态文件时把 run 状态改成 `blocked`，并以退出码 `3` 结束。上面的理由只是示例；demo spec 的 Frozen Contract 写明不新增也不允许改接口、字段或 schema，CSV 生成完全在客户端完成。
+这条命令会写出问题类型为 `contract-conflict` 的 `BLOCKED.md`，把这次运行记为 `blocked`，并以退出码 `3` 结束。上面的理由只是示例；demo spec 的 Frozen Contract 写明不新增也不允许改接口、字段或 schema，CSV 生成完全在客户端完成。
 
 `BLOCKED.md` 会给人工两个方向：一是走契约负责人和人工评审更新冻结的 API/schema 契约，二是把 spec 缩小到现有契约支持的行为。两个都得由人来拍板：不要从实现者会话或交付分支里改 `schemas/openapi.yaml` 或 `docs/specs/`。自动 Runner 在 Stage 0、1、2 检测到 `CONTRACT_CONFLICT:` 时也走同一套阻塞流程：worktree 里写 `BLOCKED.md`、提交到交付分支、开 `[BLOCKED]` Draft PR，`run` 退出码 `1`。
 

@@ -21,7 +21,7 @@ Command convention for this chapter and the rest of the guide: **a bare `copilot
 
 ## Install one of three ways
 
-The upstream README lists three options, and all three are usable today: `copilot-deliver` v0.1.2 is published on npm, so `npx copilot-deliver` resolves. The three run the same CLI, but the `doctor` invocation, later CLI commands, and whether hooks can find the CLI differ (see the version note below for how npm v0.1.2 relates to the demo's pinned commit):
+`copilot-deliver` v0.1.2 is published on npm, so the `npx`, global, and project devDependency installs below all work as shown. They run the same CLI, but the `doctor` invocation, later CLI commands, and whether hooks can find the CLI differ:
 
 | Option | Install / initialize | How to run `doctor` and later commands | Hook availability |
 | --- | --- | --- | --- |
@@ -31,25 +31,23 @@ The upstream README lists three options, and all three are usable today: `copilo
 
 ### Version note: npm v0.1.2 versus the demo's pinned git dependency
 
-`copilot-deliver` **is** published to npm. The registry's `latest` tag is v0.1.2, published from commit `c0bc28f` (`gitHead c0bc28f1be00b5d5bfcef373b1eca234defed845`), so `npx copilot-deliver` resolves without any extra setup.
+For the published release, install from npm with `npx`, a global install, or a project devDependency as in the table above.
 
-The demo repository does not consume the npm package. It pins the same release as a git devDependency, so the CLI it builds and calls is tied to an exact commit:
+The demo repository installs the CLI from git instead, pinned to commit `59f3d9a`:
 
 ```sh
 pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
 ```
 
-The demo's `README.md` still states that the package is "not published to npm". That statement is outdated: the npm registry already serves v0.1.2.
+After a git install the binary is at `node_modules/.bin/copilot-deliver`, so the demo runs `./node_modules/.bin/copilot-deliver init`, `./node_modules/.bin/copilot-deliver doctor`, and the same path (or `pnpm exec copilot-deliver`) for later commands. v0.1.1+ ships a `prepare` script that builds the CLI during install, and the demo allows that build in `pnpm-workspace.yaml`.
 
-If you want the unreleased `main` branch instead of the published release, install the branch head:
+To track the upstream `main` branch instead of a pinned commit, install the branch head:
 
 ```sh
 pnpm add -D github:Torres7707/copilot-deliver
 ```
 
-After installation the binary is at `node_modules/.bin/copilot-deliver`; use `./node_modules/.bin/copilot-deliver init`, `./node_modules/.bin/copilot-deliver doctor`, and the same path (or `pnpm exec copilot-deliver`) for later commands. v0.1.1+ ships a `prepare` script that builds the CLI during install; the demo pins v0.1.2 as a git devDependency and allows its build in `pnpm-workspace.yaml`.
-
-The three trees you are likely to mix up carry the same code: the npm v0.1.2 tarball (`c0bc28f`), the demo's pinned commit (`59f3d9a`), and the current upstream `main` have **identical `src/`**; only `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, and `docs/trust-boundaries.md` differ between them. What actually differs is how you install and invoke the CLI: the demo calls `./node_modules/.bin/copilot-deliver` everywhere because it consumes a pinned git dependency, while the upstream README shows the three npm-based options.
+The difference is in installation and invocation: the demo consumes a pinned git devDependency, so its commands call `./node_modules/.bin/copilot-deliver` everywhere, while the options above install the published CLI from npm.
 
 ### Making hooks find the CLI
 
@@ -73,7 +71,7 @@ Useful `init` options:
 
 `init` does not install your application dependencies, and it does not overwrite an existing custom `.vscode/settings.json`. When a custom settings file exists, the recommended auto-approve keys are written to `.vscode/settings.copilot-deliver.recommended.json` for you to merge manually.
 
-**`--force` overwrite risk:** it resets managed files—`.copilot-deliver.json`, generated files under `.github/` (agents, skills, prompts, hooks, workflows, CODEOWNERS), `scripts/verify.sh`, `docs/specs/_template.md`, and `docs/feature-map.md`—to fresh templates, so any local customization of hooks, config, or verification scripts is lost. A custom `.vscode/settings.json` is still preserved, but the recommended settings file is refreshed, and `.github/copilot-instructions.md` only refreshes the managed block. Existing feature specs such as the demo's `docs/specs/order-export.md` are not managed files and are not overwritten by `--force`. Commit or back up before using it, and preview with `--dry-run`; plain `init` skips existing managed files instead of overwriting.
+**`--force` overwrite risk:** it resets managed files—`.copilot-deliver.json`, generated files under `.github/` (agents, skills, prompts, hooks, workflows, CODEOWNERS), `scripts/verify.sh`, `docs/specs/_template.md`, and `docs/feature-map.md`—to fresh templates, so any local customization of hooks, config, or verification scripts is lost. A custom `.vscode/settings.json` is still preserved, but the recommended settings file is refreshed, and `.github/copilot-instructions.md` only refreshes the managed block. Existing feature specs such as the demo's `docs/specs/order-export.md` are not managed files and are not overwritten by `--force`. Commit or back up before using it, and preview the overwrite plan with `copilot-deliver init --force --dry-run --json`; plain `init` skips existing managed files instead of overwriting.
 
 ## Check readiness with doctor
 

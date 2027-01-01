@@ -67,7 +67,7 @@ chapter: verifier-handoff
 
 证据模式由冻结的 spec 决定。`ui` 验收条件（默认）需要通过的 Playwright 测试、带 SHA-256 哈希的截图（demo 跑桌面 1440x900 和手机 390x844 两个视口），以及 axe 零违规。demo 的 `docs/specs/order-export.md` 就是这种纯 UI 的 spec，没有 logic 验收条件。
 
-`logic` 验收条件用 `[logic] [sources: ...]` 声明，写法看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)，需要完整测试标题里含 `AC-n` 的通过单测，还要有达到配置行/分支阈值的覆盖率报告。下面这段**仅是新项目**示例，不要加到 demo 的 `order-export.md` 里，也不要覆盖那个文件。假设新项目有一份 `docs/specs/amount-rounding.md`，里面有一条 AC：`- **AC-1** [logic] [sources: src/money.ts]: 以分为单位的金额按四舍五入保留两位小数。`，还有一条完整标题含 `AC-1` 的单测，并配置了这样的 `evidence.unit`：
+`logic` 验收条件用 `[logic] [sources: ...]` 声明，写法看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)，需要完整测试标题里含 `AC-n` 的通过单测，还要有达到配置行/分支阈值的覆盖率报告。下面这段**仅是新项目**示例，不要加到 demo 的 `order-export.md` 里，也不要覆盖那个文件。假设新项目有一份 `docs/specs/amount-rounding.md`，里面有一条 AC：`- **AC-1** [logic] [sources: src/money.ts]: Amounts in cents round half-up to two decimals.`，还有一条完整标题含 `AC-1` 的单测，并配置了这样的 `evidence.unit`：
 
 ```json
 {

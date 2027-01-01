@@ -80,7 +80,7 @@ When the auto-runner escalates a blocker through its normal flow, it also attemp
 
 ## Three dispositions: clarification, contract conflict, verification failure
 
-The examples below use the running spec `docs/specs/order-export.md`. UI/manual checkpoint examples use the hand-written run ID `feat-order-export`. The auto-runner generates its own real run ID, for example `order-export-m3x9k2-a1b2c3`; read `state.runId` from its `--json` output and use that value for `--resume`—do not reuse the hand-written UI ID. In the demo repository `docs/specs/order-export.md` already exists; do not overwrite it. Its client work is based on `GET /api/orders`, and its Error state says that a 403 does not render the summary or the export control.
+The examples below use the running spec `docs/specs/order-export.md`. UI/manual checkpoint examples use the hand-written run ID `feat-order-export`; in UI mode you answer the agent in the chat and do not use `--resume`. Only auto-runner runs use `--resume`: the auto-runner generates its own run ID, for example `order-export-m3x9k2-a1b2c3`, so read `state.runId` from its `--json` output and pass that value. In the demo repository `docs/specs/order-export.md` already exists; do not overwrite it. Its client work is based on `GET /api/orders`, and its Error state says that a 403 does not render the summary or the export control.
 
 ### 1. Waiting for clarification (not a failure)
 
@@ -97,9 +97,9 @@ copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2
   --answer "When GET /api/orders returns 403, do not render the summary or export; that matches the spec's Error state."
 ```
 
-`--resume` needs a state file for that run ID, so it only works with the run ID the auto-runner actually generated. A hand-written ID such as `feat-order-export` has no state file unless an auto-runner run created one.
+`--resume` is the auto-runner recovery path: it loads the saved state file for that run ID, so pass the `state.runId` that the auto-runner printed. In UI mode there is nothing to resume — you answer the agent in the chat.
 
-**UI/manual mode: the agent answers in the chat.** Here the agent records the same state and questions with `checkpoint`:
+**UI/manual mode: the human answers the agent in the chat.** Here the agent records the same state and questions with `checkpoint`:
 
 ```sh
 copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clarification \
@@ -108,11 +108,11 @@ copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clar
   --spec docs/specs/order-export.md
 ```
 
-A standalone UI `checkpoint` call does not necessarily create a state file, so there may be no run ID to resume — the agent continues the conversation and answers the question there. Keep the hand-written UI ID for the checkpoint receipt only; never pass it as the `--resume` value of an auto-runner run.
+The `checkpoint` call records the receipt and questions; you read the questions and reply to the agent in the chat, and the agent continues the conversation there. `--resume` applies only to auto-runner runs, so in UI mode go back to the chat instead. Keep the hand-written UI ID for the checkpoint receipt only.
 
-Illustrative example (assumed situation, not an existing requirement in the demo spec): Stage 0 asks how the page should handle a `403` from `GET /api/orders`. The question lists mutually exclusive options, a recommendation, and the risk — for example "do not render the summary and export control" (recommended, matching the demo spec's Error state) versus "render an empty summary and disable export". Read the questions, answer the ambiguity, and resume the run as shown above.
+Illustrative example (assumed situation, not an existing requirement in the demo spec): Stage 0 asks how the page should handle a `403` from `GET /api/orders`. The question lists mutually exclusive options, a recommendation, and the risk — for example "do not render the summary and export control" (recommended, matching the demo spec's Error state) versus "render an empty summary and disable export". Read the questions and answer the ambiguity: in auto-runner mode resume the run as shown above, and in UI mode reply to the agent in the chat.
 
-`--resume` with `--answer` records the answer and re-enters Stage 0 from the start; the prompt includes the previous question and your answer, and Stage 0 can still decide it needs another clarification. For issue-based runs, `watch` auto-resumes clarified issues only from the issue author by default. A non-empty `runner.allowedAnswerAuthors` replaces that default: only replies from the listed authors are accepted, and the issue author is no longer accepted unless they are on the list too. Replies from everyone else are ignored.
+In auto-runner mode, `--resume` with `--answer` records the answer and re-enters Stage 0 from the start; the prompt includes the previous question and your answer, and Stage 0 can still decide it needs another clarification. For issue-based runs, `watch` auto-resumes clarified issues only from the issue author by default. A non-empty `runner.allowedAnswerAuthors` replaces that default: only replies from the listed authors are accepted, and the issue author is no longer accepted unless they are on the list too. Replies from everyone else are ignored.
 
 ### 2. Frozen contract conflict
 
@@ -124,7 +124,7 @@ copilot-deliver checkpoint --run feat-order-export --stage 2 --status contract_c
   --spec docs/specs/order-export.md
 ```
 
-The command writes `BLOCKED.md` with problem type `contract-conflict`, sets the run state to `blocked` when state exists, and exits `3`. The example reason is illustrative; the demo spec's Frozen Contract says no new endpoints, fields, or schema changes are permitted, and CSV generation is client-side.
+The command writes `BLOCKED.md` with problem type `contract-conflict`, records the run as `blocked`, and exits `3`. The example reason is illustrative; the demo spec's Frozen Contract says no new endpoints, fields, or schema changes are permitted, and CSV generation is client-side.
 
 `BLOCKED.md` presents the two human options: update the frozen API/schema contract through the contract owner and human review, or narrow the spec to behavior the existing contract supports. Treat both as human decisions: do not edit `schemas/openapi.yaml` or `docs/specs/` from the implementer session or delivery branch. In the auto-runner, a `CONTRACT_CONFLICT:` detected in Stage 0, 1, or 2 escalates through the same blocker flow (worktree `BLOCKED.md`, committed branch, draft `[BLOCKED]` PR, `run` exit `1`).
 

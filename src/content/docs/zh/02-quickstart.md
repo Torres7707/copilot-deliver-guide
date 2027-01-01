@@ -19,7 +19,7 @@ chapter: quickstart
 
 ## 选一种安装方式
 
-上游 README 把下面三种列为可选安装方式，而且三种今天都能用：`copilot-deliver` v0.1.2 已经发布到 npm，`npx copilot-deliver` 能正常解析。三种方式的 CLI 行为一样，但 `doctor`、后文命令的写法和 hooks 能不能找到 CLI 不一样（npm v0.1.2 和 demo 固定提交的关系见下一节）：
+`copilot-deliver` v0.1.2 已经发布到 npm，下面表格里的 npx、全局安装和项目 devDependency 三种方式都能照写。它们跑的是同一个 CLI，但 `doctor`、后文命令的写法和 hooks 能不能找到 CLI 不一样：
 
 | 方式 | 安装 / 初始化 | 之后怎么跑 `doctor` 和后文命令 | hooks 可用性 |
 | --- | --- | --- | --- |
@@ -29,25 +29,23 @@ chapter: quickstart
 
 ### 关于版本：npm v0.1.2 与 demo 的固定 git 依赖
 
-`copilot-deliver` **已经**发布到 npm。registry 的 `latest` 标签是 v0.1.2，发布自提交 `c0bc28f`（`gitHead c0bc28f1be00b5d5bfcef373b1eca234defed845`），所以 `npx copilot-deliver` 不需要额外配置就能解析。
+要已发布的版本，就从 npm 安装：按上表用 `npx`、全局安装或项目 devDependency。
 
-demo 仓库不用 npm 包，而是把同一个版本固定成 git devDependency，它构建和调用的 CLI 因此绑定到一个确切提交：
+demo 仓库则从 git 安装，固定到提交 `59f3d9a`：
 
 ```sh
 pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
 ```
 
-demo 的 `README.md` 里仍写着这个包「还没有发布到 npm」。这句已经过时：npm registry 上就是 v0.1.2。
+从 git 装完后，二进制在 `node_modules/.bin/copilot-deliver`，所以 demo 里的命令写 `./node_modules/.bin/copilot-deliver init`、`./node_modules/.bin/copilot-deliver doctor`，后文也用这个路径或 `pnpm exec copilot-deliver`。v0.1.1+ 自带 `prepare`，安装时会把 CLI 构建出来；demo 在 `pnpm-workspace.yaml` 里允许它构建。
 
-如果你要的是未发布的 `main` 分支而不是已发布版本，装分支头即可：
+如果要紧跟上游 `main` 分支而不是固定提交，装分支头即可：
 
 ```sh
 pnpm add -D github:Torres7707/copilot-deliver
 ```
 
-装完后二进制在 `node_modules/.bin/copilot-deliver`，命令用 `./node_modules/.bin/copilot-deliver init`、`./node_modules/.bin/copilot-deliver doctor`，后文也用这个路径或 `pnpm exec copilot-deliver`。v0.1.1+ 自带 `prepare`，安装时会把 CLI 构建出来；demo 把 v0.1.2 固定成 git devDependency，并在 `pnpm-workspace.yaml` 里允许它构建。
-
-容易搞混的三个版本其实是同一份代码：npm 上的 v0.1.2（`c0bc28f`）、demo 固定的提交（`59f3d9a`）和上游当前的 `main`，**`src/` 完全一致**；彼此只差 `README.md`、`README.zh-CN.md`、`CHANGELOG.md` 和 `docs/trust-boundaries.md`。真正不同的是安装和调用方式：demo 因为消费的是固定 git 依赖，命令一律写 `./node_modules/.bin/copilot-deliver`；上游 README 给的是三种 npm 写法。
+区别在安装和调用方式：demo 消费的是固定 git 依赖，命令一律写 `./node_modules/.bin/copilot-deliver`；上面的方式则从 npm 安装已发布的 CLI。
 
 ### 让 hooks 真能用到 CLI
 
@@ -71,7 +69,7 @@ npx copilot-deliver init --cwd /path/to/your-app
 
 `init` 不会帮你装项目依赖，也不会覆盖你自己定制过的 `.vscode/settings.json`；已有自定义设置时，推荐的自动批准配置会另存到 `.vscode/settings.copilot-deliver.recommended.json`，由你手动合并。
 
-**`--force` 的覆盖风险**：它会把 `.copilot-deliver.json`、`.github/` 下生成物（agents、skills、prompts、hooks、workflows、CODEOWNERS 等）、`scripts/verify.sh`、`docs/specs/_template.md` 和 `docs/feature-map.md` 这些托管文件重置成模板内容，你对 hooks、配置或验证脚本做过的修改会丢；自定义 `.vscode/settings.json` 仍保留，但推荐配置副本会被刷新，`.github/copilot-instructions.md` 只刷新受管区块。已有的功能 spec（例如 demo 里的 `docs/specs/order-export.md`）不在托管列表里，不会被 `--force` 覆盖。用前先提交或备份，最好先跑 `--dry-run` 看计划；普通 `init` 对已存在的托管文件是跳过，不覆盖。
+**`--force` 的覆盖风险**：它会把 `.copilot-deliver.json`、`.github/` 下生成物（agents、skills、prompts、hooks、workflows、CODEOWNERS 等）、`scripts/verify.sh`、`docs/specs/_template.md` 和 `docs/feature-map.md` 这些托管文件重置成模板内容，你对 hooks、配置或验证脚本做过的修改会丢；自定义 `.vscode/settings.json` 仍保留，但推荐配置副本会被刷新，`.github/copilot-instructions.md` 只刷新受管区块。已有的功能 spec（例如 demo 里的 `docs/specs/order-export.md`）不在托管列表里，不会被 `--force` 覆盖。用前先提交或备份，并用 `copilot-deliver init --force --dry-run --json` 预览覆盖计划；普通 `init` 对已存在的托管文件是跳过，不覆盖。
 
 ## 用 doctor 确认就绪
 

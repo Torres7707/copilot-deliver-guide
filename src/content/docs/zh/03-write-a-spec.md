@@ -150,13 +150,22 @@ cp -n docs/specs/_template.md docs/specs/order-export.md
 
 用 2—3 句说清用户遇到什么问题、做完以后是什么结果。别写实现细节，写「用户能看到什么」。
 
+```markdown
+## Summary
+
+Operators can export exactly the orders currently visible after filtering and searching,
+so the downloaded CSV matches what is on screen.
+```
+
 ## Acceptance Criteria
 
 这是整份 spec 的核心。每条验收标准（Acceptance Criteria，简称 AC）都要能被观察、能被测试，用编号列出来：
 
 ```markdown
-- **AC-1**: The dashboard renders the summary table.
-- **AC-2** [logic] [sources: src/money.ts]: Currency amounts are rounded half-up.
+## Acceptance Criteria
+
+- **AC-1**: The summary bar shows the visible order count and total, and updates when filters change.
+- **AC-2** [logic] [sources: src/csv.ts]: Fields containing commas, quotes, or newlines are quoted correctly.
 ```
 
 ### AC 的证据模式

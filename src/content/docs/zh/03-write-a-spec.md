@@ -15,11 +15,23 @@ copilot-deliver 干活前先看你的规格（spec）。spec 写得清楚，后�
 
 ### 两条路径
 
-- **demo 路径：`grill-spec`**。demo 仓库额外提供 `.github/skills/grill-spec/SKILL.md`，把 PM 或用户的一句话通过访谈变成已确认、可放进 `docs/specs/` 的 spec。普通项目跑 `copilot-deliver init` **不会**生成这个技能（只生成四个交付技能）。
+- **demo 路径：`grill-spec`**。demo 仓库额外提供一个 [`grill-spec` 技能](https://github.com/Torres7707/copilot-deliver-demo/blob/7b32e370db99f25424be187669947f0c7c84c1c1/.github/skills/grill-spec/SKILL.md)（`.github/skills/grill-spec/SKILL.md`），把 PM 或用户的一句话通过访谈变成已确认、可放进 `docs/specs/` 的 spec。普通项目跑 `copilot-deliver init` **不会**生成这个技能（只生成四个交付技能）。
 - **手写路径：按同样的问题自己整理**。没有 `grill-spec` 也能做：对照 `docs/specs/_template.md` 问业务方，把回答整理成完整草稿，再手写进 `docs/specs/order-export.md`。
 - **已有获批 spec**：跳过访谈，直接进 `/deliver docs/specs/order-export.md`；Stage 0 仍会检查这份已确认的 spec。
 
 本章统一用 `docs/specs/order-export.md` 举例。demo 仓库里已经有这个文件（一份故意尚未实现的订单导出示例），**不要覆盖它**；想照示例走一遍，可以把它当参考答案，或在普通项目里写自己的同名规格。
+
+### 用自然语言发起访谈
+
+`grill-spec` 是靠一句普通的聊天请求触发的，不是一个直接写文件的命令。让 Copilot 先做访谈，并且在我批准草稿之前不要写任何文件：
+
+```text
+用 grill-spec 技能先访谈我这条需求，在写任何文件之前：
+「把订单导出成表格。」
+按编号提问，每个问题给出推荐答案；在我批准最终草稿之前，不要创建或修改任何文件。
+```
+
+技能会先给出第一轮前沿问题（编号问题 + 推荐答案），仓库事实由它自己查，完整草稿先在对话里贴出来；只有你明确批准之后，它才会写进 `docs/specs/`。
 
 ### 先调查，再分轮问
 
@@ -31,36 +43,38 @@ copilot-deliver 干活前先看你的规格（spec）。spec 写得清楚，后�
 
 > 需求方说：「把订单导出成表格。」
 
-**第一轮**先定范围，问「导出当前页，还是全部符合筛选条件的订单？」：
+**第一轮**先定范围，问「只导出屏幕上这几行，还是导出所有符合筛选条件的订单？」：
 
-> **Q1：导出当前页，还是全部符合筛选条件的订单？**
+> **Q1：只导出屏幕上这几行，还是导出所有符合筛选条件的订单？**
 >
-> - 当前页：只导出分页里当前这一页；没有分页时这个选项没有意义。
-> - 全部符合筛选条件的订单：导出当前状态筛选和搜索词命中的全部订单。
+> - 只导出现在可见的行：列表当前显示的那几行。
+> - 全部符合筛选条件的订单：当前状态筛选和搜索词命中的全部订单。
 >
-> **推荐：全部符合筛选条件的订单。** 理由：操作者通常要对筛选结果做离线处理；仓库事实是接口为 `GET /api/orders`（接受 `status`、`q` 参数，返回 `OrderList`），没有分页参数。
+> **推荐：全部符合筛选条件的订单。** 理由：操作者通常要对筛选结果做离线处理；仓库事实是接口为 `GET /api/orders`（接受 `status`、`q` 参数，返回 `OrderList`），**没有分页参数**。本例里这意味着当前可见的行已经是全部筛选结果，两个选项其实重合；所以草稿写「当前可见的订单」就等于「符合当前筛选和搜索词的全部订单」，前提是草稿写清「接口不分页」这件事。
 
 收到「全部符合筛选条件的订单」这个回答后，再追问依赖它的数量上限、权限和失败行为（仍是假设情境，具体选项和数值要由业务方拍板）：
 
 > **Q2：单次导出的数量上限是多少？** 超过上限是截断、拒绝并提示，还是先弹窗确认？
-> **推荐：** 不新增后端上限，客户端直接导出当前结果；若业务有上限，请业务方给出具体行数和超限提示方式。
+> **推荐：** 不设行数上限，也不截断——导出全部筛选结果，CSV 在客户端生成。如果业务方后来想要上限，那是一个新决策：要拿到具体行数和超限提示方式，并在草稿定稿前敲定，不要留占位。
 >
 > **Q3：`GET /api/orders` 返回 403 时页面怎么处理？**
-> **推荐：** 沿用订单控制台现有的 403 处理，不渲染汇总栏，也不显示导出控件（demo 现有 `order-export.md` 就是这么约定的）；另一种是保留汇总栏、只把导出按钮置灰并说明无权限。
+> **推荐：** 沿用订单控制台现有的 403 处理，不渲染汇总栏，也不显示导出控件（demo 现有 `order-export.md` 就是这么约定的，下面草稿的 `Error` 状态也这么写）；另一种是保留汇总栏、只把导出按钮置灰并说明无权限。
 >
 > **Q4：500 或导出本身失败时怎么办？**
-> **推荐：** 403 和 500 都不渲染汇总栏和导出控件，按现有错误面板提供重试；导出失败不生成半截文件，并提示失败原因。
+> **推荐：** 403 和 500 都不渲染汇总栏和导出控件，走现有错误面板并提供重试。这正是草稿里 `Error` 状态和 AC-4 写的内容，所以失败行为草稿已经覆盖，不用再加一条验收标准。
 
 ### 两次确认再落盘
 
 分轮问题都答完后，还有两次确认：
 
-1. **第一次确认：复述范围与边界。** 用大白话把刚谈好的内容说回给需求方确认，例如：「导出的是当前状态筛选加搜索命中的全部订单，不分页；不新增后端接口或字段，CSV 在客户端生成；数量上限……；403 时不渲染汇总栏和导出控件；500 走现有错误面板；不做 XLSX/PDF、服务端导出或导出历史。对吗？」这一步只确认理解，不写文件。
+1. **第一次确认：复述范围与边界。** 用大白话把刚谈好的内容说回给需求方确认，例如：「导出的是当前状态筛选加搜索命中的全部订单，本例没有分页，所以可见的行就是这一整份结果；不新增后端接口或字段，CSV 在客户端生成；不设行数上限也不截断，CSV 里是筛选结果的全部行；403 时不渲染汇总栏和导出控件；500 走现有错误面板；不做 XLSX/PDF、服务端导出或导出历史。对吗？」这一步只确认理解，不写文件。
 2. **第二次确认：完整草稿和目标路径。** 把完整、符合 `docs/specs/_template.md` 的草稿贴出来，包含标题、状态、负责人、六个章节，并写明准备写入的路径（本章统一是 `docs/specs/order-export.md`），明确请需求方批准。只有对方明确批准后才写入；没批准就继续改草稿。
+
+**未决事项绝不进草稿。** 只要还有问题没答——业务方可能还想加的数量上限、错误面板的确切文案、负责人——这份草稿就还不是最终草稿：继续分轮问，直到答案敲定，文件保持 `Status: Draft`。草稿某一段里出现「TBD」、省略号或问号，就说明这一轮还没结束；这不是把未决事项带进完整草稿的方式。
 
 ### 完整模板示例
 
-目标路径：`docs/specs/order-export.md`。下面这份完整草稿和 demo 现有的同名文件对齐，演示第二次确认时该贴什么。**demo 里已经有这个文件，不要覆盖它**；普通项目手写时才写到这个路径，并确认标题、负责人和状态符合你的仓库约定（demo 现有文件写的是 `Status: Ready for delivery (not yet implemented)`、`Owner: @maintainers`）。
+目标路径：`docs/specs/order-export.md`。下面这份完整草稿与 demo 现有的同名文件遵循同样的决策，演示第二次确认时该贴什么。**demo 里已经有这个文件，不要覆盖它**；普通项目手写时才写到这个路径，并确认标题、负责人和状态符合你的仓库约定（demo 现有文件写的是 `Status: Ready for delivery (not yet implemented)`、`Owner: @maintainers`）。
 
 ```markdown
 # Order Export
@@ -105,6 +119,8 @@ orders to a CSV file. The summary and export follow the active status filter and
 - Persisting export history or audit logs.
 ```
 
+本例的 `GET /api/orders` 没有分页参数，所以草稿里的「当前可见的订单」和 Q1 的「符合筛选条件的全部订单」是同一批数据，CSV 里就是筛选结果的全部行、没有截断。这份草稿回答的就是上面 Q1–Q4 的推荐答案。
+
 **logic AC 和 demo 的 UI AC 要分清：** demo 现有 `docs/specs/order-export.md` 的 AC-1..AC-4 全部是默认的 `ui` 证据模式（连 AC-3 的 CSV 转义也没标 `[logic]`），靠 Playwright 测试、截图哈希和 axe 检查证明。不要把 demo 那四条当成 logic 示例。如果你在自己的项目里把 CSV 转义写成纯逻辑 AC，可以这样声明：
 
 ```markdown
@@ -115,7 +131,7 @@ orders to a CSV file. The summary and export follow the active status filter and
 
 ### 保护规则和落盘
 
-- `docs/specs/` 和 `schemas/` 在交付过程中受保护：`preToolUse` 钩子会拦截对 `docs/specs/` 等受保护路径的修改；spec 获批放进 `docs/specs/` 后，交付期间按 sha 冻结，Stage 0 只读检查，Stage 1/2 不能改，发现契约冲突就停下写 `BLOCKED.md` 并走人工批准。
+- `docs/specs/` 和 `schemas/` 在交付过程中受保护：`preToolUse` 钩子会拦截对 `docs/specs/` 等受保护路径的修改；spec 获批放进 `docs/specs/` 后，交付规则把它冻结住，Stage 0 只读检查，Stage 1/2 不能改，发现契约冲突就停下写 `BLOCKED.md` 并走人工批准。冻结靠的是钩子和规则，不是交付启动时就算出的哈希：spec 的 SHA-256 在证据阶段计算，并作为 `specSha256` 记进证据清单，`copilot-deliver evidence --check` 会拿它和文件比对。
 - 如果钩子拦住了 agent 写入 `docs/specs/order-export.md`，不要让 agent 绕过钩子或强改权限；把已批准的草稿交给有权限的人（仓库负责人或 CODEOWNERS 审阅人）按正常审阅流程落盘，再开始 `/deliver`。
 - 不要覆盖 demo 已有的 `docs/specs/order-export.md`；想练手就换一个目标文件名，或在普通项目里写同名文件。访谈只产出这一份 spec，不该顺手改应用代码、测试、schema、配置或其他 spec。
 
@@ -123,11 +139,11 @@ orders to a CSV file. The summary and export follow the active status filter and
 
 spec 放在 `docs/specs/` 下。`copilot-deliver init` 会把起手模板写到你的项目里的 `docs/specs/_template.md`。这个文件是**生成**出来的，源头是上游仓库里的托管模板源码；上游仓库本身并没有一个静态的 `docs/specs/_template.md` 文件。想看或比对模板本体，看上游的 [src/init/templates.ts](https://github.com/Torres7707/copilot-deliver/blob/main/src/init/templates.ts)。
 
-要写新功能，就把模板复制一份改个名，放到 `docs/specs/` 下；本章示例统一用 `docs/specs/order-export.md`（普通项目里复制模板时用这个路径，demo 里已有同名示例，别覆盖）：
+要写新功能，就把模板复制一份改个名，放到 `docs/specs/` 下；用 `cp -n` 保证已有文件永远不会被覆盖。本章示例统一用 `docs/specs/order-export.md`（普通项目里复制模板时用这个路径，demo 里已有同名示例，别覆盖）：
 
 ```sh
-# 普通项目里从模板起一份新 spec；demo 里不要执行，避免覆盖已有 order-export.md
-cp docs/specs/_template.md docs/specs/order-export.md
+# 普通项目里从模板起一份新 spec；-n 遇到已有文件不会覆盖
+cp -n docs/specs/_template.md docs/specs/order-export.md
 ```
 
 ## Summary

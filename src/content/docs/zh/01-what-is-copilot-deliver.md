@@ -29,7 +29,7 @@ chapter: what-is
 
 ### Stage 0：先把歧义问清楚
 
-起点可以是 `docs/specs/` 下的一个 spec 文件，也可以是 GitHub Issue（自动 Runner 支持）。从交付一开始，spec 和契约文件就按受保护内容对待：钩子会拦截对 `docs/specs/`、`schemas/` 等路径的写入，spec 在交付期间按 sha 冻结，Stage 0 只读检查它们。写代码前，Agent 先把验收标准（Acceptance Criteria，简称 AC）、UI 状态、视口和冻结契约（Frozen Contract）理一遍，再过一遍盲点：错误状态、权限、空数据这些边界情况。
+起点可以是 `docs/specs/` 下的一个 spec 文件，也可以是 GitHub Issue（自动 Runner 支持）。从交付一开始，spec 和契约文件就按受保护内容对待：`PreToolUse` 钩子会拦截对 `docs/specs/`、`schemas/` 等路径的写入，交付规则把 spec 和契约冻结住，后面阶段不能改，Stage 0 只读检查它们。交付启动时并不计算 SHA；spec 的 SHA-256 是后来才进记录的，即证据清单里的 `specSha256`。写代码前，Agent 先把验收标准（Acceptance Criteria，简称 AC）、UI 状态、视口和冻结契约（Frozen Contract）理一遍，再过一遍盲点：错误状态、权限、空数据这些边界情况。
 
 - spec 清楚，Stage 0 记一个 `clear` 结论，接着往下走。
 - 有阻塞歧义，就问聚焦的问题并给出推荐选项，停下来等你回答。
@@ -54,7 +54,7 @@ Agent 每次只写能让失败测试变绿的最小改动，然后跑验证和�
 
 ### Stage 3：拿证据，只读验证
 
-这一阶段把实现整理成一份确定的证据清单，按 AC 的证据模式分开看：`ui` 任务看 Playwright 测试、截图哈希（screenshot hash）和无障碍（axe）结果；`logic` 任务看完整标题里包含 `AC-n` 的通过的单测/组件测试和覆盖率报告。每条 AC 都对应它的测试/产物、证据模式和状态。然后交给一个**全新上下文**、**只读**的验证者（verifier）来审 diff 和证据。
+这一阶段把实现整理成一份确定的证据清单，按 AC 的证据模式分开看：`ui` 任务看 Playwright 测试、截图哈希（screenshot hash）和无障碍（axe）结果；`logic` 任务看完整标题里包含 `AC-n` 的通过的单测/组件测试和覆盖率报告。每条 AC 都对应它的测试/产物、证据模式和状态。清单里还会记下 spec 的 SHA-256（`specSha256`），这样 `copilot-deliver evidence --check` 就能证明交付的 spec 就是产出这批证据时的那一份。然后交给一个**全新上下文**、**只读**的验证者（verifier）来审 diff 和证据。
 
 在 VS Code Agent UI 里，实现会停在 `Pending read-only verifier`，由你手动交接，并在模型选择器里核对验证者用的是和实现者不同的模型；在本地自动 Runner 里，验证会话会自动起，具体模型检查见下一节。
 

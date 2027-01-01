@@ -27,7 +27,7 @@ optional interview (demo: grill-spec; otherwise hand-write)
 
 ### Stage 0: Clarify blockers
 
-The workflow starts from a spec file under `docs/specs/` (or a GitHub issue for the auto-runner). From the start of delivery, the spec and contract files are treated as protected: hooks block writes to paths such as `docs/specs/` and `schemas/`, the spec is frozen by sha for the run, and Stage 0 inspects them read-only. Before writing code, the agent maps the acceptance criteria, UI states, viewports, and frozen contract, and runs a blindspot pass over error states, authorization, empty data, and similar edge cases.
+The workflow starts from a spec file under `docs/specs/` (or a GitHub issue for the auto-runner). From the start of delivery, the spec and contract files are treated as protected: the `PreToolUse` hook blocks writes to paths such as `docs/specs/` and `schemas/`, the delivery rules freeze the spec and the contract so the later stages cannot edit them, and Stage 0 inspects them read-only. No SHA is taken at delivery start; the spec's SHA-256 enters the record later, as `specSha256` in the evidence manifest. Before writing code, the agent maps the acceptance criteria, UI states, viewports, and frozen contract, and runs a blindspot pass over error states, authorization, empty data, and similar edge cases.
 
 - If the spec is clear, Stage 0 records a `clear` verdict and continues.
 - If a blocking ambiguity exists, the agent asks focused questions with recommended options and stops until you answer.
@@ -52,7 +52,7 @@ Read exit codes per command rather than treating every non-zero exit the same wa
 
 ### Stage 3: Evidence and independent verification
 
-The implementation is converted into a deterministic evidence manifest that keeps each acceptance criterion's evidence mode separate: `ui` criteria map to a Playwright test, screenshot hash, and axe accessibility result; `logic` criteria map to a passing unit or component test whose full title contains `AC-n` plus a coverage report. Every criterion records its test or artifact, evidence mode, and status. Then a fresh, read-only verifier reviews the diff and evidence.
+The implementation is converted into a deterministic evidence manifest that keeps each acceptance criterion's evidence mode separate: `ui` criteria map to a Playwright test, screenshot hash, and axe accessibility result; `logic` criteria map to a passing unit or component test whose full title contains `AC-n` plus a coverage report. Every criterion records its test or artifact, evidence mode, and status. The manifest also records the spec's SHA-256 as `specSha256`, so `copilot-deliver evidence --check` can prove the delivered spec is the one the evidence was produced from. Then a fresh, read-only verifier reviews the diff and evidence.
 
 In the VS Code Agent UI the implementation stops at `Pending read-only verifier`; you complete the handoff interactively and confirm in the model picker that the verifier uses a different model from the implementer. In the local auto-runner the verifier session starts automatically; see the next section for how models are checked.
 

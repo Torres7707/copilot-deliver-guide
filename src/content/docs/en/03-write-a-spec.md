@@ -15,11 +15,23 @@ Before writing a spec, separate three things: **facts** you can verify in the re
 
 ### Two paths
 
-- **Demo path: `grill-spec`.** The demo repository adds `.github/skills/grill-spec/SKILL.md`, which interviews a PM or user and turns a one-line request into a confirmed spec ready for `docs/specs/`. Running `copilot-deliver init` in an ordinary project does **not** create this skill (it creates four delivery skills).
+- **Demo path: `grill-spec`.** The demo repository adds a [`grill-spec` skill](https://github.com/Torres7707/copilot-deliver-demo/blob/7b32e370db99f25424be187669947f0c7c84c1c1/.github/skills/grill-spec/SKILL.md) at `.github/skills/grill-spec/SKILL.md`, which interviews a PM or user and turns a one-line request into a confirmed spec ready for `docs/specs/`. Running `copilot-deliver init` in an ordinary project does **not** create this skill (it creates four delivery skills).
 - **Hand-write path: ask the same questions yourself.** Without `grill-spec`, use `docs/specs/_template.md` as a guide, ask the business side, turn the answers into a complete draft, and write it to `docs/specs/order-export.md` by hand.
 - **Already have an approved spec?** Skip the interview and go straight to `/deliver docs/specs/order-export.md`; Stage 0 still reviews that confirmed spec.
 
 This chapter uses `docs/specs/order-export.md` as its running example. The demo repository already contains that file (a deliberately unimplemented order-export example), so **do not overwrite it**; use it as a reference or write your own spec at that path in an ordinary project.
+
+### Ask for the interview in plain language
+
+`grill-spec` is triggered by an ordinary chat request, not by a command that writes files. Ask Copilot to run the interview and to hold off on any file write until you approve the draft:
+
+```text
+Use the grill-spec skill to interview me about this request before writing anything:
+"Let me export orders as a spreadsheet."
+Ask me numbered questions with a recommended answer, and do not create or modify any file until I approve the final draft.
+```
+
+The skill replies with the first frontier round of numbered questions and their recommended answers, investigates repository facts on its own, and presents the complete draft in chat. It writes to `docs/specs/` only after you approve that draft explicitly.
 
 ### Investigate first, then ask in rounds
 
@@ -31,36 +43,38 @@ The example below is a **hypothetical** order-export request (not behavior of ex
 
 > Stakeholder: "Let me export orders as a spreadsheet."
 
-**Round 1** settles scope by asking whether to export the current page or all filtered orders:
+**Round 1** settles scope by asking whether to export only the rows on screen or every order matching the filter:
 
-> **Q1: Export the current page, or every order matching the filter?**
+> **Q1: Export only the rows on screen, or every order that matches the filter?**
 >
-> - Current page: only the page you are looking at; meaningless when there is no pagination.
+> - Only what is on screen: the rows visible in the list right now.
 > - Every order matching the filter: all orders that match the active status filter and search term.
 >
-> **Recommended: every order matching the filter.** Reason: operators usually want to work through the filtered result offline; the repository fact is that `GET /api/orders` accepts `status` and `q` and returns `OrderList`, with no pagination parameters.
+> **Recommended: every order matching the filter.** Reason: operators usually want to work through the filtered result offline; the repository fact is that `GET /api/orders` accepts `status` and `q` and returns `OrderList`, **with no pagination parameters**. In this example that means the currently visible rows already are the complete filtered result set — the two options coincide — so the draft can say "the currently visible orders" and mean "every order matching the active filter and search term", as long as it states that the API does not paginate.
 
 After the answer "every order matching the filter," ask the dependent round about count limits, permissions, and failure behavior (still hypothetical; the business side owns the final choices and numbers):
 
 > **Q2: What is the maximum number of rows per export?** Above the limit, should we truncate, reject with a message, or confirm first?
-> **Recommended:** add no backend limit; generate the current result on the client. If the business needs a limit, ask for the exact row count and the over-limit message.
+> **Recommended:** no row limit and no truncation — export the complete filtered result set and generate the CSV on the client. If the business later wants a cap, that is a new decision: get the exact row count and the over-limit message, and settle it before the draft is finalized instead of leaving a placeholder.
 >
 > **Q3: What should the page do when `GET /api/orders` returns 403?**
-> **Recommended:** follow the order console's existing 403 behavior—do not render the summary bar or the export control (the demo's existing `order-export.md` already chooses this); the alternative is to keep the summary bar and disable only the export button with a no-permission explanation.
+> **Recommended:** follow the order console's existing 403 behavior—do not render the summary bar or the export control (the demo's existing `order-export.md` already chooses this, and so does the draft's `Error` state below); the alternative is to keep the summary bar and disable only the export button with a no-permission explanation.
 >
 > **Q4: What happens on a 500 or when the export itself fails?**
-> **Recommended:** in both 403 and 500 states, do not render the summary bar or export control and use the existing error panel with retry; a failed export should not leave a partial file and should explain why.
+> **Recommended:** in both 403 and 500 states, do not render the summary bar or export control and use the existing error panel with retry. That is exactly what the draft's `Error` state and AC-4 say, so the failure behavior is already covered by the draft and needs no extra acceptance criterion.
 
 ### Two confirmations before writing
 
 Once the rounds are done, ask for two confirmations:
 
-1. **First confirmation: restate scope and boundaries.** Put the agreed outcome back in plain language and ask the stakeholder to confirm, for example: "We export every order matching the current status filter and search term, with no pagination; no new backend endpoints or fields, and CSV generation stays on the client; row limit…; on 403 the summary bar and export control are not rendered; on 500 we use the existing error panel; no XLSX/PDF, server-side export, or export history. Did I get that right?" This step confirms shared understanding only; nothing is written yet.
+1. **First confirmation: restate scope and boundaries.** Put the agreed outcome back in plain language and ask the stakeholder to confirm, for example: "We export every order matching the current status filter and search term, and in this example there is no pagination, so the visible rows are that whole set; no new backend endpoints or fields, and CSV generation stays on the client; no row limit and no truncation, so the CSV contains every row of the filtered result; on 403 the summary bar and export control are not rendered; on 500 we use the existing error panel; no XLSX/PDF, server-side export, or export history. Did I get that right?" This step confirms shared understanding only; nothing is written yet.
 2. **Second confirmation: complete draft and target path.** Show the complete, template-shaped draft with its title, status, owner, all six sections, and the target path (here `docs/specs/order-export.md`), and ask explicitly for approval. Write only after explicit approval; otherwise keep revising the draft.
+
+**An open decision never enters the draft.** If a question is still unanswered — a row cap the business might still want, the exact copy of the error panel, an owner — the draft is not the final draft: keep asking in rounds until the answer is settled, and keep the file at `Status: Draft`. A placeholder such as "TBD", an ellipsis, or a question mark in a draft section means a round is still open; it is not a way to carry an undecided item into the complete draft.
 
 ### Complete template example
 
-Target path: `docs/specs/order-export.md`. The draft below aligns with the demo's existing file of the same name and shows what the second confirmation should present. **The demo already has this file—do not overwrite it**; write to this path only when hand-writing in an ordinary project, and adjust the title, owner, and status to your repo conventions (the demo file uses `Status: Ready for delivery (not yet implemented)` and `Owner: @maintainers`).
+Target path: `docs/specs/order-export.md`. The draft below follows the same decisions as the demo's existing file of the same name and shows what the second confirmation should present. **The demo already has this file—do not overwrite it**; write to this path only when hand-writing in an ordinary project, and adjust the title, owner, and status to your repo conventions (the demo file uses `Status: Ready for delivery (not yet implemented)` and `Owner: @maintainers`).
 
 ```markdown
 # Order Export
@@ -105,6 +119,8 @@ orders to a CSV file. The summary and export follow the active status filter and
 - Persisting export history or audit logs.
 ```
 
+In this example `GET /api/orders` has no pagination parameters, so "the currently visible orders" in the draft and "every order matching the filter" from Q1 are the same set, and the draft's CSV therefore holds every row of the filtered result with no truncation. The draft answers Q1–Q4 as they were recommended above.
+
 **Keep logic ACs distinct from the demo's UI ACs:** all four ACs in the demo's existing `docs/specs/order-export.md` use the default `ui` evidence mode (even AC-3 for CSV escaping is not tagged `[logic]`), so they are proven by Playwright tests, screenshot hashes, and axe checks. Do not treat the demo's four ACs as a logic example. If your own project classifies CSV escaping as a pure-logic AC, declare it like this:
 
 ```markdown
@@ -115,7 +131,7 @@ It then needs a unit test whose full title contains `AC-3` plus a coverage repor
 
 ### Protection rules and writing the spec
 
-- `docs/specs/` and `schemas/` are protected during delivery: the `preToolUse` hook blocks writes to protected paths such as `docs/specs/`, and an approved spec in `docs/specs/` is frozen by sha for the run. Stage 0 reads it, Stages 1–2 cannot edit it, and a contract conflict stops with `BLOCKED.md` for human approval.
+- `docs/specs/` and `schemas/` are protected during delivery: the `preToolUse` hook blocks writes to protected paths such as `docs/specs/`, and the delivery rules freeze an approved spec in `docs/specs/` for the run. Stage 0 reads it, Stages 1–2 cannot edit it, and a contract conflict stops with `BLOCKED.md` for human approval. The freeze is enforced by the hook and the rules, not by a hash taken at delivery start: the spec's SHA-256 is computed in the evidence stage and recorded in the manifest as `specSha256`, where `copilot-deliver evidence --check` compares it against the file.
 - If the hook blocks the agent from writing `docs/specs/order-export.md`, do not bypass the hook or loosen permissions. Hand the approved draft to someone authorized (the repo owner or the relevant CODEOWNERS reviewer) to commit through the normal review process, then start `/deliver`.
 - Do not overwrite the demo's existing `docs/specs/order-export.md`; practice on a different target filename or in an ordinary project. The interview produces this one spec and should not touch application code, tests, schemas, config, or other specs.
 
@@ -125,11 +141,11 @@ Feature specs live under `docs/specs/` with one file per feature, for example `d
 
 `copilot-deliver init` writes the starting template to `docs/specs/_template.md`. That file is **generated** from the managed template source in the upstream repository; the upstream repository does not ship a static `docs/specs/_template.md` file. If you want to read or compare the template source, see [`src/init/templates.ts`](https://github.com/Torres7707/copilot-deliver/blob/main/src/init/templates.ts) in the copilot-deliver repository.
 
-Copy the template to your feature file and edit it. This chapter uses `docs/specs/order-export.md` throughout; the demo repository already has that file, so do not overwrite it there:
+Copy the template to your feature file and edit it. Use `cp -n` so an existing file is never overwritten. This chapter uses `docs/specs/order-export.md` throughout; the demo repository already has that file, so do not overwrite it there:
 
 ```sh
-# In an ordinary project; do not run in the demo, which already has order-export.md
-cp docs/specs/_template.md docs/specs/order-export.md
+# In an ordinary project; -n refuses to overwrite an existing file
+cp -n docs/specs/_template.md docs/specs/order-export.md
 ```
 
 The template has six sections. Fill in all of them before running `/deliver` or `copilot-deliver run`.

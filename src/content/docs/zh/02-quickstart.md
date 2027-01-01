@@ -19,7 +19,7 @@ chapter: quickstart
 
 ## 选一种安装方式
 
-上游 README 把下面三种列为可选安装方式；在 npm 能解析到包的前提下，它们的 CLI 行为一样，但 `doctor`、后文命令的写法和 hooks 能不能找到 CLI 不一样（v0.1.2 的 npm 发布状态见下一节）：
+上游 README 把下面三种列为可选安装方式，而且三种今天都能用：`copilot-deliver` v0.1.2 已经发布到 npm，`npx copilot-deliver` 能正常解析。三种方式的 CLI 行为一样，但 `doctor`、后文命令的写法和 hooks 能不能找到 CLI 不一样（npm v0.1.2 和 demo 固定提交的关系见下一节）：
 
 | 方式 | 安装 / 初始化 | 之后怎么跑 `doctor` 和后文命令 | hooks 可用性 |
 | --- | --- | --- | --- |
@@ -27,19 +27,27 @@ chapter: quickstart
 | 全局安装 | `npm install -g copilot-deliver`，再 `cd /path/to/your-app` 后跑 `copilot-deliver init --yes` | 直接 `copilot-deliver doctor`；后文裸命令直接可用 | hooks 最后会回退到全局 `copilot-deliver`，需确认 VS Code 进程的 PATH 能找到它 |
 | 项目 devDependency | `npm install -D copilot-deliver`，再跑 `npx copilot-deliver init` | `npx copilot-deliver doctor`，或 `./node_modules/.bin/copilot-deliver doctor` / 包管理器 `exec`；后文用同样前缀 | hooks 优先用 `./node_modules/.bin/copilot-deliver`，适合团队固定版本 |
 
-### 关于版本：npm 包和 demo 的固定 git 依赖
+### 关于版本：npm v0.1.2 与 demo 的固定 git 依赖
 
-本指南按上游当前 README 的 npm 用法写；但截至 v0.1.2，`copilot-deliver` 还没有发布到 npm（demo 仓库的 README 明确说 `npx copilot-deliver` 解析不到）。如果你运行时 `npx` 拉不到包，或要固定到某个提交，就像 demo 一样装成 git devDependency：
+`copilot-deliver` **已经**发布到 npm。registry 的 `latest` 标签是 v0.1.2，发布自提交 `c0bc28f`（`gitHead c0bc28f1be00b5d5bfcef373b1eca234defed845`），所以 `npx copilot-deliver` 不需要额外配置就能解析。
+
+demo 仓库不用 npm 包，而是把同一个版本固定成 git devDependency，它构建和调用的 CLI 因此绑定到一个确切提交：
+
+```sh
+pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
+```
+
+demo 的 `README.md` 里仍写着这个包「还没有发布到 npm」。这句已经过时：npm registry 上就是 v0.1.2。
+
+如果你要的是未发布的 `main` 分支而不是已发布版本，装分支头即可：
 
 ```sh
 pnpm add -D github:Torres7707/copilot-deliver
-# 或固定到 v0.1.2 对应的提交（demo 的写法）
-pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
 ```
 
 装完后二进制在 `node_modules/.bin/copilot-deliver`，命令用 `./node_modules/.bin/copilot-deliver init`、`./node_modules/.bin/copilot-deliver doctor`，后文也用这个路径或 `pnpm exec copilot-deliver`。v0.1.1+ 自带 `prepare`，安装时会把 CLI 构建出来；demo 把 v0.1.2 固定成 git devDependency，并在 `pnpm-workspace.yaml` 里允许它构建。
 
-上游 `main` 和 demo 固定的 v0.1.2 在 CLI 的 `init`、`doctor`、hooks 和证据行为上没有源码差异，主要差别是安装方式和调用前缀：demo 用本地二进制，上游 README 展示了三种 npm 写法；demo 仓库里的 agent/skill 和 hooks 资产也把 CLI 调用改成了 `./node_modules/.bin/copilot-deliver`，所以 demo 文档里的命令都写这个路径。
+容易搞混的三个版本其实是同一份代码：npm 上的 v0.1.2（`c0bc28f`）、demo 固定的提交（`59f3d9a`）和上游当前的 `main`，**`src/` 完全一致**；彼此只差 `README.md`、`README.zh-CN.md`、`CHANGELOG.md` 和 `docs/trust-boundaries.md`。真正不同的是安装和调用方式：demo 因为消费的是固定 git 依赖，命令一律写 `./node_modules/.bin/copilot-deliver`；上游 README 给的是三种 npm 写法。
 
 ### 让 hooks 真能用到 CLI
 
@@ -72,8 +80,14 @@ npx copilot-deliver init --cwd /path/to/your-app
 ```sh
 # 全局安装
 copilot-deliver doctor
+```
+
+```sh
 # npx 或项目 devDependency
 npx copilot-deliver doctor
+```
+
+```sh
 # demo / 固定 git devDependency
 ./node_modules/.bin/copilot-deliver doctor
 ```

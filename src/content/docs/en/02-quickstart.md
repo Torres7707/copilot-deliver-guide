@@ -21,7 +21,7 @@ Command convention for this chapter and the rest of the guide: **a bare `copilot
 
 ## Install one of three ways
 
-The upstream README lists three options. When npm can resolve the package, they all run the same CLI, but the `doctor` invocation, later CLI commands, and whether hooks can find the CLI differ (see the version note below for v0.1.2's npm status):
+The upstream README lists three options, and all three are usable today: `copilot-deliver` v0.1.2 is published on npm, so `npx copilot-deliver` resolves. The three run the same CLI, but the `doctor` invocation, later CLI commands, and whether hooks can find the CLI differ (see the version note below for how npm v0.1.2 relates to the demo's pinned commit):
 
 | Option | Install / initialize | How to run `doctor` and later commands | Hook availability |
 | --- | --- | --- | --- |
@@ -29,19 +29,27 @@ The upstream README lists three options. When npm can resolve the package, they 
 | Global install | `npm install -g copilot-deliver`, then `cd /path/to/your-app` and `copilot-deliver init --yes` | Run `copilot-deliver doctor` and later bare commands directly | Hooks fall back to the global `copilot-deliver`; make sure the VS Code process PATH can find it |
 | Project devDependency | `npm install -D copilot-deliver`, then `npx copilot-deliver init` | `npx copilot-deliver doctor`, or `./node_modules/.bin/copilot-deliver doctor` / your package manager's exec; use the same prefix later | Hooks prefer `./node_modules/.bin/copilot-deliver`, which suits a team-pinned version |
 
-### Version note: npm packages versus the demo's pinned git dependency
+### Version note: npm v0.1.2 versus the demo's pinned git dependency
 
-This guide follows the upstream README's npm options. However, as of v0.1.2, `copilot-deliver` is not published to npm (the demo repository's README says `npx copilot-deliver` cannot resolve it). If `npx` cannot fetch the package or you need an exact commit, install it as a git devDependency like the demo:
+`copilot-deliver` **is** published to npm. The registry's `latest` tag is v0.1.2, published from commit `c0bc28f` (`gitHead c0bc28f1be00b5d5bfcef373b1eca234defed845`), so `npx copilot-deliver` resolves without any extra setup.
+
+The demo repository does not consume the npm package. It pins the same release as a git devDependency, so the CLI it builds and calls is tied to an exact commit:
+
+```sh
+pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
+```
+
+The demo's `README.md` still states that the package is "not published to npm". That statement is outdated: the npm registry already serves v0.1.2.
+
+If you want the unreleased `main` branch instead of the published release, install the branch head:
 
 ```sh
 pnpm add -D github:Torres7707/copilot-deliver
-# or pin the v0.1.2 commit, as the demo does
-pnpm add -D github:Torres7707/copilot-deliver#59f3d9a0d7cb782a819f0fdbe51e3505c329c862
 ```
 
 After installation the binary is at `node_modules/.bin/copilot-deliver`; use `./node_modules/.bin/copilot-deliver init`, `./node_modules/.bin/copilot-deliver doctor`, and the same path (or `pnpm exec copilot-deliver`) for later commands. v0.1.1+ ships a `prepare` script that builds the CLI during install; the demo pins v0.1.2 as a git devDependency and allows its build in `pnpm-workspace.yaml`.
 
-Upstream `main` and the demo's pinned v0.1.2 have no source differences in the CLI's `init`, `doctor`, hooks, or evidence behavior. The main difference is installation and invocation: the demo uses the local binary, while the upstream README shows three npm-based options; the demo's agent/skill and hook assets also point CLI calls at `./node_modules/.bin/copilot-deliver`, which is why the demo docs use that path everywhere.
+The three trees you are likely to mix up carry the same code: the npm v0.1.2 tarball (`c0bc28f`), the demo's pinned commit (`59f3d9a`), and the current upstream `main` have **identical `src/`**; only `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, and `docs/trust-boundaries.md` differ between them. What actually differs is how you install and invoke the CLI: the demo calls `./node_modules/.bin/copilot-deliver` everywhere because it consumes a pinned git dependency, while the upstream README shows the three npm-based options.
 
 ### Making hooks find the CLI
 
@@ -74,8 +82,14 @@ Use the invocation that matches your install method:
 ```sh
 # global install
 copilot-deliver doctor
+```
+
+```sh
 # npx or project devDependency
 npx copilot-deliver doctor
+```
+
+```sh
 # demo / pinned git devDependency
 ./node_modules/.bin/copilot-deliver doctor
 ```

@@ -7,11 +7,11 @@ chapter: auto-runner
 
 # 用本地自动 Runner 无人值守跑交付
 
-不想一直守在 VS Code 里点按钮？那就用本地自动 Runner。它从命令行自动跑完 Stage 0–3：基于当前分支或 detached `HEAD` 建（或复用）一个隔离 worktree、按配置的 driver 跑流水线、到 Stage 3 再起一个全新的只读验证会话，验证通过后开 PR。
+不想一直守在 VS Code 里点按钮？那就用本地自动 Runner。它从命令行自动跑完 Stage 0–3：基于当前分支（或 detached `HEAD`）建（或复用）一个隔离 worktree、按配置的 driver 跑流水线、到 Stage 3 再起一个全新的只读验证会话，验证通过后开 PR。真实开 PR 时，要从已经推送到 `origin` 的目标分支启动：Runner 会把你当前的分支名当作 PR 的 `--base`；处于 detached HEAD 时传的是提交 SHA，所以分支虽然能推送，PR 创建却可能失败。
 
 下面的例子都假定 `copilot-deliver` 已经在你的 `PATH` 上。如果你是零安装用 `npx` 跑，前缀写法看 [快速开始](/copilot-deliver-guide/zh/02-quickstart/)。这里描述的行为对应 copilot-deliver v0.1.2，更早的版本可能不一样。
 
-贯穿本章的例子是 `docs/specs/order-export.md`。在 demo 仓库里这个文件已经存在，**不要覆盖它**；它现有的 AC-1 到 AC-4 是靠 Playwright 和 axe 证明的现有 UI 验收条件，其中也包含 403 和 500 状态下不渲染汇总栏和导出入口。第 6 章的 logic 证据示例用的是另一份新 spec 里的纯函数，并且明确只面向新项目。
+贯穿本章的例子是 `docs/specs/order-export.md`。在 demo 仓库里这个文件已经存在，**不要覆盖它**；它是一份尚未实现的 UI 规格（`Status: Ready for delivery (not yet implemented)`），目前没有对应的测试或证据。它的 AC-1 到 AC-4 是 UI 验收条件，示例里给出的证据都是假设；demo 现有的测试和 CI 验的是订单控制台（`orders-console`），不是 `order-export`，两者的 AC 编号不能复用。第 6 章的 logic 证据示例用的是另一份新 spec 里的纯函数，并且明确只面向新项目。
 
 ## 先把两个不同的模型配好
 
@@ -55,7 +55,7 @@ copilot-deliver 不内置默认模型 ID，因为每个人、每个提供商、�
 
 运行状态已经是 `succeeded`、`blocked`、`running` 或 `awaiting_clarification` 的条目会被跳过。加 `--once` 就只跑一轮然后退出；不加则每轮之间按 `runner.pollIntervalSeconds`（默认 60 秒）或 `--interval` 指定的秒数等待。一次 watch 轮询也算无头运行，所以队列为空时同样要求两个显式且不同的模型。只有每一轮处理过的运行都返回 `ok: true`，`watch` 才退出 0；有阻塞的运行会退出 1，而 `awaiting_clarification` 本身是 `ok: true`。
 
-普通输出只有一行汇总（`Watch completed after N iteration(s), M item(s).`）。每个条目的状态要看 `--json` 报告里的 `processed[].status`，或者看 `.copilot-deliver/state/` 下的状态文件。只想盯一个来源的话，把 `--specs-dir` 指到空目录来跳过本地 spec。
+普通输出只有一行汇总（`Watch completed after N iteration(s), M item(s).`，结果不是 ok 时是 `Watch failed after N iteration(s), M item(s).`）。每个条目的状态要看 `--json` 报告里的 `processed[].status`，或者看 `.copilot-deliver/state/` 下的状态文件。只想盯一个来源的话，把 `--specs-dir` 指到空目录来跳过本地 spec。
 
 ### 发起交付的三条命令
 
@@ -114,9 +114,9 @@ watch 处理 Issue 分两步：先恢复已经挂在 `awaiting_clarification` �
 
 自动 Runner 不在你当前 checkout 上实现。它会在 `.copilot-deliver/worktrees/` 下建隔离 worktree，在 `deliver/` 前缀的分支上干活，运行状态放在 `.copilot-deliver/state/` 里（`<runId>.json` 以及澄清问题文件）。`init` 已经把 `.copilot-deliver/` 加进 `.gitignore`，所以 worktree、状态、证据输出和日志都不会进仓库历史。
 
-worktree 是从你当前 checkout 所在的那个提交建出来的：当前分支名，或者处于 detached HEAD 时的 `HEAD` 本身。已经在这个路径上的 worktree、或者已经叫这个名字的分支会被**复用**而不是重建，所以重跑会接着在原来那棵树里继续，里面已有的东西也都还在。
+worktree 是从你当前 checkout 所在的那个提交建出来的：当前分支名，或者处于 detached HEAD 时的 `HEAD` 本身。已经在这个路径上的 worktree、或者已经叫这个名字的分支会被**复用**而不是重建，所以重跑会接着在原来那棵树里继续，里面已有的东西也都还在——就算你切了源分支，同一个 spec slug 对应的仍然是 `.copilot-deliver/worktrees/<slug>` 和分支 `deliver/<slug>`。
 
-Runner 什么都不装：不装你的项目依赖，也不下载 Playwright 浏览器。交付 worktree 只是基线提交的一份干净检出，里面的 `node_modules` 和浏览器缓存得你自己准备好。由此有两个结论：先把 spec 和脚手架（hooks、配置）提交掉，因为 worktree 里只有已提交的文件，没提交的 spec 不属于交付提交；再把依赖在 worktree 里弄可用——要么在里面装一遍，要么把已有的 `node_modules` 链过去、共用同一份 Playwright 浏览器缓存——然后再让各阶段去跑测试。
+Runner 什么都不装：不装你的项目依赖，也不下载 Playwright 浏览器。交付 worktree 只是它创建时那份提交的干净检出，里面的 `node_modules` 和浏览器缓存得你自己准备好。由此有两个结论：先把 spec 和脚手架（hooks、配置）提交到你当前的分支，因为新建的 worktree 里只有已提交的文件；启动前再核对一致性——对于仓库内的 spec 路径，只要 worktree 里存在这个文件，Runner 就会用 worktree 里的版本，哪怕是复用的旧 worktree 留下的过时版本，只有 worktree 里缺这个文件时才回读源路径。首次运行时，可以先自己建好匹配的 worktree（路径 `.copilot-deliver/worktrees/<slug>`、分支 `deliver/<slug>`，例如 `docs/specs/order-export.md` 的 slug 是 `order-export`，可以跑 `git worktree add -b deliver/order-export .copilot-deliver/worktrees/order-export`），再在里面装好依赖和 Playwright 浏览器——Runner 会复用这个路径或分支上已有的 worktree；或者等 Runner 建好 worktree 后，在里面安装依赖，或把已有的 `node_modules` 链过去、共用同一份 Playwright 浏览器缓存，然后再让各阶段去跑测试。
 
 大致布局长这样：
 
@@ -131,7 +131,7 @@ Runner 什么都不装：不装你的项目依赖，也不下载 Playwright 浏�
 
 ## Stage 2 卡在哪些门禁
 
-Stage 2 在交付 worktree 里实现 spec，然后在那里跑两个门禁：项目自己的 `verify` 命令（按配置跑 typecheck、lint、单测、构建和 e2e）和**原生**的 `copilot-deliver audit`（拿改动跟基线 ref 比）。只有两份报告都 `ok`，这一轮才算过；否则失败会退回给实现者修，连续 `runner.maxRepairRounds` 次同样的失败就会触发熔断。
+Stage 2 在交付 worktree 里实现 spec，然后在那里跑两个门禁：项目自己的 `verify` 命令（按配置跑 typecheck、lint、单测、构建和 e2e）和**原生**的 `copilot-deliver audit`（拿改动跟它为 worktree 传的基线 ref 比，也就是你当前的分支名，或 detached HEAD 时的提交 SHA）。只有两份报告都 `ok`，这一轮才算过；否则失败会退回给实现者修，连续 `runner.maxRepairRounds` 次同样的失败就会触发熔断。
 
 这里的 audit 就是原生的那个，它的 `report.ok` 很严：`enforce` 模式下任何没被豁免的 error 级发现都会让这一轮失败，治理类（governance）发现也一样。demo 的 `node scripts/audit-gate.mjs` 包装脚本是另一个更宽松的入口，Runner 从来不调用它——它只服务于 demo 的 UI/手动运行和 CI。demo 的审计与证据流程看 [交接给只读验证者](/copilot-deliver-guide/zh/06-verifier-handoff/)。
 

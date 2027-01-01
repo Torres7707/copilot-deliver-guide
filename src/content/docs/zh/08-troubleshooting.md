@@ -80,7 +80,7 @@ Run 的 `status` 有 `pending`、`running`、`awaiting_clarification`、`blocked
 4. **换个思路。** 看错误到底是缺需求、spec 和契约对不上，还是环境问题。修根因，别把同样的话再叮嘱一遍；修完重跑门禁，并且要带上 `audit`：标准 `init` 项目用 `./scripts/verify.sh`（先 audit 再 verify），demo 里把 `copilot-deliver verify --json` 和 `node scripts/audit-gate.mjs` 当两道独立门禁跑。
 5. **必要时把任务拆小。** 把 spec 拆成更小的 AC 或更小的功能，分几次交付。小的、可验证的增量很难跑到熔断。
 
-**旧阻塞记录会让审计一直红。** 非空的 `BLOCKED.md` 会让 `audit` 报 `blocked-file-present`（错误级），在被审计的文件树里没删掉它之前，下一次审计一定失败。自动 Runner 对同一个 slug 会复用同一个交付 worktree，所以重跑时还是那条旧分支、那份旧 `BLOCKED.md`。先让人确认根因确实解决了，再按正常流程处理旧记录——把交付 worktree 里那份旧的 `BLOCKED.md` 删掉或清空（只有非空文件才被报告）——然后重跑门禁。如果那个 worktree 没法安全清理，就从批准过的干净基线另起一次，不要在已经阻塞的分支上接着做。
+**旧阻塞记录会让审计一直红。** `enforce` 模式下，非空的 `BLOCKED.md` 会让 `audit` 报 `blocked-file-present`（错误级），所以除非有有效的活动豁免，或被审计的文件树里已经没有这个文件，否则下一次审计会失败。自动 Runner 会把同一个 slug 映射到同一棵 worktree（`.copilot-deliver/worktrees/<slug>`）和分支 `deliver/<slug>`，只切换源分支避不开它：重跑时还是那条旧分支、那份旧 `BLOCKED.md`。先让人确认根因确实解决了，再按正常流程处理旧记录——把交付 worktree 里那份旧的 `BLOCKED.md` 删掉或清空（只有非空文件才被报告）——然后重跑门禁。如果要重来，先移除复用的同 slug worktree 和 `deliver/<slug>` 分支（或换一个 spec slug），再从批准过的干净基线开始；只切换源分支仍然会复用旧 worktree。
 
 把 `runner.maxRepairRounds` 调大（允许范围 1—10）不能代替弄明白错误，只会把同样的停往后拖。
 
@@ -195,7 +195,7 @@ copilot-deliver verify
 | 无头 `run` 拒绝启动 | 把 `.copilot-deliver.json` 里的 `runner.implementerModel` 和 `runner.verifierModel` 配成两个不同的模型。缺失/为空扔 `ConfigError`；去掉首尾空格、忽略大小写后相同扔 `TrustBoundaryError`。UI 模式不用配模型。 |
 | 配置校验和 `doctor` 都过了，VS Code 里还是实现者的模型 | `vscode-agent` 驱动只用 `code chat -m` 选聊天模式/agent，不会传 `--model`。先在实现聊天里看模型选择器，再在全新的 `deliver-verifier` 聊天里选一个不同模型；只有 `copilot-cli` 路径会显式传 `--model`。 |
 | `audit` 在 `.github/`、`scripts/verify.sh` 或 `tests/e2e/` 上失败 | 分清反作弊和治理发现。第一次交付要先人工评审把脚手架落到可信基线，再显式跑 `copilot-deliver audit --bootstrap`；demo 里用 `node scripts/audit-gate.mjs`（demo 的 UI 运行、手动运行和 demo CI 用它，只有治理发现时只报告、不致命）。自动 Runner 走原生审计，治理类发现会让这次运行失败。新加的 `tests/e2e/` 测试只有在特定条件下才豁免 `protected-path-modified`，条件看 [信任边界与门禁](/copilot-deliver-guide/zh/07-trust-boundaries-and-gates/)。别再叠第二个不同基线口径的审计。 |
-| `audit` 报 `blocked-file-present` | 被审计的文件树里（工作区或 `HEAD`）还留着非空的 `BLOCKED.md`。先让人确认阻塞已解决，再把那个文件删掉或清空并重跑门禁；自动 Runner 对同一个 slug 会复用同一个 worktree。 |
+| `audit` 报 `blocked-file-present` | `enforce` 模式下，被审计的文件树里（工作区或 `HEAD`）还留着非空的 `BLOCKED.md`；没有有效的活动豁免时审计会失败。先让人确认阻塞已解决，再把那个文件删掉或清空并重跑门禁；自动 Runner 对同一个 slug 会复用同一个 worktree，只切换源分支也避不开。 |
 | `verify` 报零测试或禁用写法 | 去掉 `--passWithNoTests`、`\|\| true`、`--no-verify`；CI 里去掉 `SKIP_TESTS`、`SKIP_E2E`、`SKIP_LINT`、`SKIP_VERIFY`、`SKIP_TYPECHECK`、`NO_VERIFY`、`HUSKY=0`；把测试命令修到真的跑测试。不要跳过测试去糊门禁。 |
 | 验证者报 `UNVERIFIED`，或 Draft PR 还在等签收 | 逐条 AC 检查清单里的测试和证据，修完重新生成证据，再换一个不同模型的全新验证者。即使 `run` 显示成功，也要检查 Draft PR 的验证结论。 |
 | 没信任的文件夹里钩子或 CLI 行为异常 | 先确认这个文件夹确实来自你信任的来源；确认之后再在 VS Code 里授予 Workspace Trust，再跑 `copilot-deliver doctor` |

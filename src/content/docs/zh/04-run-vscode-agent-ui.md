@@ -159,7 +159,7 @@ copilot-deliver checkpoint --run order-export-20270101 --stage 1 \
 
 证据模式由冻结的 spec 决定：
 
-- `ui`（默认）用 Playwright 测试、截图和 axe 无障碍检查。demo 里 `docs/specs/order-export.md` 的 AC-1 到 AC-4 全部都是 `ui` 标准（没标 `[logic]`），所以 CSV 转义也是走 UI 测试证明。
+- `ui`（默认）用 Playwright 测试、截图和 axe 无障碍检查。demo 里 `docs/specs/order-export.md` 的 AC-1 到 AC-4 全部都是 `ui` 标准（没标 `[logic]`），所以交付这份 spec 时 CSV 转义也要走 UI 测试证明；但这份 spec 尚未实现，目前没有测试或证据，demo 现有的测试和 CI 验的是 `orders-console`。
 - `logic` 用 `[logic] [sources: src/your-file.ts]` 声明，需要完整测试标题里含 `AC-n` 的单测/组件测试，再加上满足 `.copilot-deliver.json` 阈值的覆盖率报告（默认行覆盖 80%、分支覆盖 75%）。这是给你自己 spec 里的纯逻辑用的，不是把 demo 现有的 UI AC 换个标签。永远别为了躲截图或 axe 把 `ui` 标准降级成 `logic`。
 
 Stage 2 是**内层红绿循环**：一次只推进一小片——一条失败测试，写最小实现让它变绿，改动保持集中。别一口气堆假设性的抽象，也别削弱测试。小步都完成后再跑门禁。只执行适合你项目和基线的那一块；别把标准项目和 demo 两块都跑，否则 demo 会被审计两次。

@@ -9,7 +9,7 @@ chapter: verifier-handoff
 
 每次交付到 Stage 3 都要守住同一条底线：实现由一个**全新、只读的验证者（verifier）**来审，配置上它应该跑在和实现者不同的模型上。交接这一步做对了，这条底线就在；做错了，它就被悄悄拆掉了——而且用默认驱动时，实际跑的是哪个模型得你自己确认，才能采信它的结论。
 
-贯穿例子还是 `docs/specs/order-export.md`。demo 仓库里这个文件已经存在，**不要覆盖**；它现有的 AC-1 到 AC-4 是靠 Playwright 和 axe 检查的现有 UI 验收条件，其中也包含 403 和 500 状态下不渲染汇总栏和导出入口。下面的 logic 证据示例用的是另一份新 spec 里的纯函数，明确只面向新项目，不是改 demo 的 spec。
+贯穿例子还是 `docs/specs/order-export.md`。demo 仓库里这个文件已经存在，**不要覆盖**；它是一份尚未实现的 UI 规格（`Status: Ready for delivery (not yet implemented)`），目前没有测试或证据。它的 AC-1 到 AC-4 是 UI 验收条件，交付时要靠 Playwright 和 axe 检查，本章中出现的 order-export 证据都是假设示例；demo 现有的测试和 CI 验的是订单控制台（`orders-console`），不是 `order-export`，两者的 AC 编号不能复用。下面的 logic 证据示例用的是另一份新 spec 里的纯函数，明确只面向新项目，不是改 demo 的 spec。
 
 ## 为什么要停在 `Pending read-only verifier`
 
@@ -67,7 +67,7 @@ chapter: verifier-handoff
 
 证据模式由冻结的 spec 决定。`ui` 验收条件（默认）需要通过的 Playwright 测试、带 SHA-256 哈希的截图（demo 跑桌面 1440x900 和手机 390x844 两个视口），以及 axe 零违规。demo 的 `docs/specs/order-export.md` 就是这种纯 UI 的 spec，没有 logic 验收条件。
 
-要把「证据要求」和「机械检查」分开看。证据要求是项目该交出来的东西：Playwright 这一跑必须经过能记录测试、AC 映射、截图和 axe 结果的 reporter；demo 在 `playwright.config.ts` 里接的是 `copilot-deliver/playwright-reporter`，AC id 来自测试标题或 `ac` 注解。`src/evidence/index.ts` 里的机械检查只看报告里实际带了什么：有映射到的测试且通过了、被引用的截图没有缺失、附上的 axe 来源没有报违规，这条 AC 就是 `verified`。所以一个既没附截图、也没有 axe 来源的测试照样会被判成 `verified`，清单里既没有截图也没有 axe 计数——配置里的 `evidence.requireAxe` 开关改变不了这一点。也就是说证据步骤变绿，并不能证明截图和 axe 真的跑过；断言、截图和 axe 结果要么你自己核，要么交给独立评审去核。
+要把「证据要求」和「机械检查」分开看。证据要求是项目该交出来的东西：Playwright 这一跑必须经过能记录测试、AC 映射、截图和 axe 结果的 reporter；demo 在 `playwright.config.ts` 里接的是 `copilot-deliver/playwright-reporter`，AC id 来自测试标题或 `ac` 注解。`src/evidence/index.ts` 里的机械检查只看报告里实际带了什么：至少有一条映射测试、且没有记录以下失败——任一映射测试不是 `passed`、被引用的截图缺失、被引用的 axe 产物缺失或无效、或报告了 axe 违规——这条 AC 就是 `verified`。所以一个既没附截图、也没有 axe 来源的测试照样会被判成 `verified`，清单里既没有截图也没有 axe 计数——配置里的 `evidence.requireAxe` 开关改变不了这一点。也就是说证据步骤变绿，并不能证明截图和 axe 真的跑过；断言、截图和 axe 结果要么你自己核，要么交给独立评审去核。
 
 `logic` 验收条件用 `[logic] [sources: ...]` 声明，写法看 [写一份规格](/copilot-deliver-guide/zh/03-write-a-spec/)，需要完整测试标题里含 `AC-n` 的通过单测，还要有达到配置行/分支阈值的覆盖率报告。下面这段**仅是新项目**示例，不要加到 demo 的 `order-export.md` 里，也不要覆盖那个文件。假设新项目有一份 `docs/specs/amount-rounding.md`，里面有一条 AC：`- **AC-1** [logic] [sources: src/money.ts]: Amounts in cents round half-up to two decimals.`，还有一条完整标题含 `AC-1` 的单测，并配置了这样的 `evidence.unit`：
 
@@ -137,7 +137,7 @@ copilot-deliver evidence --check --spec docs/specs/order-export.md --commit-sha 
 - `CHANGES_REQUESTED` 会被当成阻塞处理：Runner 记录阻塞，在交付 worktree 里写 `BLOCKED.md` 并提交到交付分支，然后开一个 `[BLOCKED] ...` Draft PR，说明哪个门禁没过、验证者发现了什么。Stage 3 的确定性证据检查没过也会这样阻塞。
 - 你是通过 PR 正文和 `BLOCKED.md` 知道哪里没过的；运行结果或生成的日志（`copilot-deliver logs --errors`）也能提供上下文，日志细节看 [排查清单](/copilot-deliver-guide/zh/08-troubleshooting/)。
 - 看完 Draft 分支后修问题（或者需求本身不对，走人工评审改 spec），再开一次新运行或挽救这个交付分支。修完的交付必须重新经过一轮全新验证会话。
-- 同一个 slug 会复用同一棵 worktree，所以上一轮留下的 `BLOCKED.md` 还在里面，而原生审计对任何非空的 `BLOCKED.md` 都会判失败（error 级发现，直接从 worktree 里读）。先确认阻塞确实解决了，再按正常流程处理旧记录——删掉它并提交这次删除，或者从干净、已批准的基线另起——然后再去跑门禁。
+- 同一个 slug 会复用同一棵 worktree，所以上一轮留下的 `BLOCKED.md` 还在里面；只切换源分支也避不开它：worktree 路径 `.copilot-deliver/worktrees/<slug>` 和分支 `deliver/<slug>` 都按 spec 的 slug 固定映射。`enforce` 模式下，原生审计会把非空的 `BLOCKED.md` 当成 error 级发现（直接从 worktree 里读），没有来自可信基线配置的有效豁免时这一轮就会失败。先确认阻塞确实解决了，再按正常流程处理旧记录——删掉它并提交这次删除，或者移除复用的同 slug worktree 和 `deliver/<slug>` 分支、从干净且已批准的基线重新开始——然后再去跑门禁。
 
 ### 两种模式共用的修复闭环
 

@@ -52,13 +52,13 @@ Agent 每次只写能让失败测试变绿的最小改动，然后跑验证和�
 | `watch` | 任意一轮处理的运行失败或被阻塞：退出码 `1`；普通输出只有一行汇总，要看每个条目的状态得用 `watch --json` |
 | 等待澄清 | `run`/`watch` 可能返回 `0`，但状态是 `awaiting_clarification`；仍要读取状态和问题文件/Issue 回复，不能把 `0` 当成已完成 |
 
-`watch` 的普通输出只是一行汇总（`Watch completed after N iteration(s), M item(s).`）。要看每个条目发生了什么，用 `watch --json` 读 `processed[].status`（`pending`、`running`、`awaiting_clarification`、`blocked`、`succeeded`、`failed`），或者读 runner 状态目录下的运行状态文件（默认 `.copilot-deliver/state/`）。汇总行和 `0` 退出码都说明不了单个条目的结果。
+`watch` 的普通输出只是一行汇总（`Watch completed after N iteration(s), M item(s).`，结果不是 ok 时是 `Watch failed after N iteration(s), M item(s).`）。要看每个条目发生了什么，用 `watch --json` 读 `processed[].status`（`pending`、`running`、`awaiting_clarification`、`blocked`、`succeeded`、`failed`），或者读 runner 状态目录下的运行状态文件（默认 `.copilot-deliver/state/`）。汇总行和 `0` 退出码都说明不了单个条目的结果。
 
 ### Stage 3：拿证据，只读验证
 
 这一阶段把实现整理成一份确定的证据清单，按 AC 的证据模式分开看：`ui` 任务看 Playwright 测试、截图哈希（screenshot hash）和无障碍（axe）结果；`logic` 任务看完整标题里包含 `AC-n` 的通过的单测/组件测试和覆盖率报告。每条 AC 都对应它的测试/产物、证据模式和状态。清单里还会记下 spec 的 SHA-256（`specSha256`），这样 `copilot-deliver evidence --check` 就能证明交付的 spec 就是产出这批证据时的那一份。然后交给一个**全新上下文**、**只读**的验证者（verifier）来审 diff 和证据。
 
-真正算数的是每条 AC 自己的状态：`verified`、`failed` 还是 `unverified`。`ui` 类 AC 需要 Playwright 测试、截图哈希和 axe 结果；如果这次运行压根没产出 Playwright 输出，这条 AC 会是 `unverified`（没有对应的测试）或 `failed`（截图缺失、axe 结果读不出来、或报告了违规），不会悄悄算通过。VS Code Agent UI 里验收测试就在你眼前跑，缺截图或缺 axe 附件你马上能看见；无头的 CLI 运行可能带着缺项结束还照样打印汇总，所以要读清单里每条 AC 的状态，而不是那行汇总。
+清单里每条 AC 的状态是机械检查，不是达标的证明：`verified`、`failed` 或 `unverified`。`ui` 类 AC 至少有一条映射测试、且没有记录以下失败项——任一映射测试不是 `passed`、被引用的截图或 axe 产物缺失或无效、或报告了 axe 违规——就会被标成 `verified`；它并不要求必须真的有截图或 axe 来源：一条通过测试即使完全没附截图和 axe 附件，也照样可能被标成 `verified`。所以在 VS Code Agent UI 和无头运行两种模式下，都不能把 `verified` 当成达标证明：要检查真实产物（每个必需状态和视口的截图与 axe 结果），并亲自读绑定的断言。没有映射到任何 Playwright 测试的 AC 会是 `unverified`；映射测试未通过、引用的产物缺失或无效、或者报了 axe 违规时会变成 `failed`。无头运行还可能照样打印汇总，所以要读每条 AC 的状态，而不是汇总行。
 
 在 VS Code Agent UI 里，实现会停在 `Pending read-only verifier`，由你手动交接，并在模型选择器里核对验证者用的是和实现者不同的模型；在本地自动 Runner 里，验证会话会自动起，具体模型检查见下一节。
 
@@ -86,7 +86,7 @@ Agent 每次只写能让失败测试变绿的最小改动，然后跑验证和�
 | | VS Code Agent UI（`vscode-ui`） | 本地自动 Runner（`vscode-agent` / `copilot-cli`） |
 | --- | --- | --- |
 | 入口 | 选择 `deliver`，运行 `/deliver docs/specs/order-export.md` | `copilot-deliver run docs/specs/order-export.md` 或 `watch` |
-| 工作区 | 当前 checkout 与分支 | `.copilot-deliver/worktrees/` 下的隔离 worktree：从当前分支（detached HEAD 时从当前提交）创建，已存在则复用 |
+| 工作区 | 当前 checkout 与分支 | `.copilot-deliver/worktrees/` 下的隔离 worktree：从当前分支（detached HEAD 时从当前提交）创建，已存在则复用。真实开 PR 要从已推送的目标分支启动：detached HEAD 会把提交 SHA 当作 `--base`，分支推送后 PR 可能创建失败 |
 | 模型配置 | 在 UI 为验证者选不同模型，交接后核对当前模型 | 配置两个不同的模型；`copilot-cli` 显式传 `--model`，`vscode-agent` 需在界面核对 |
 | 交接 | 人工启动 `/deliver` 并确认验证交接 | `code chat` 调度阶段；验证器使用全新会话 |
 

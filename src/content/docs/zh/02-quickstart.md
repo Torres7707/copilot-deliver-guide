@@ -69,7 +69,7 @@ npx copilot-deliver init --cwd /path/to/your-app
 
 `init` 不会帮你装项目依赖，也不会覆盖你自己定制过的 `.vscode/settings.json`；已有自定义设置时，推荐的自动批准配置会另存到 `.vscode/settings.copilot-deliver.recommended.json`，由你手动合并。
 
-**第一次 `init`：先把脚手架纳入可信基线。** 脚手架本身就是受保护内容：`.copilot-deliver.json`、生成的 `.github/` 文件、`scripts/verify.sh` 和 spec 模板，正好是 `audit` 和钩子要拦的路径。仓库第一次交付时，这些文件在基线上还不存在，所以普通的 `copilot-deliver audit` 会报 `config-not-at-base-ref`，并给每个新增的治理文件一条受保护路径发现——而生成的 CI workflow、生成的脚本和自动 Runner 都不会替你把这个开关打开：它们跑审计时都不带 `--bootstrap`。所以正确顺序是：人工评审这些生成的文件，提交到基线分支，再开始交付。基线规则和 `--bootstrap` 什么时候该用，见[信任边界与门禁](/copilot-deliver-guide/zh/07-trust-boundaries-and-gates/)。
+**第一次 `init`：先把脚手架纳入可信基线。** 脚手架属于受保护内容：`.copilot-deliver.json`、生成的 `.github/` 文件和 `scripts/verify.sh` 在 `audit` 默认的 `protectedPaths` 里；`docs/specs/`（包括 spec 模板）则是由 `PreToolUse` 钩子的内置受保护路径兜底，不在 `audit` 默认的 `protectedPaths` 里。仓库第一次交付时，受审计保护的这些脚手架文件在基线上还不存在，所以普通的 `copilot-deliver audit` 会报 `config-not-at-base-ref`，并给每个新增的治理文件一条受保护路径发现——而生成的 CI workflow、生成的脚本和自动 Runner 都不会替你把这个开关打开：它们跑审计时都不带 `--bootstrap`。所以正确顺序是：人工评审这些生成的文件，提交到基线分支，再开始交付。基线规则和 `--bootstrap` 什么时候该用，见[信任边界与门禁](/copilot-deliver-guide/zh/07-trust-boundaries-and-gates/)。
 
 **`--force` 的覆盖风险**：它会把 `.copilot-deliver.json`、`.github/` 下生成物（agents、skills、prompts、hooks、workflows、CODEOWNERS 等）、`scripts/verify.sh`、`docs/specs/_template.md` 和 `docs/feature-map.md` 这些托管文件重置成模板内容，你对 hooks、配置或验证脚本做过的修改会丢；自定义 `.vscode/settings.json` 仍保留，但推荐配置副本会被刷新，`.github/copilot-instructions.md` 只刷新受管区块。已有的功能 spec（例如 demo 里的 `docs/specs/order-export.md`）不在托管列表里，不会被 `--force` 覆盖。用前先提交或备份，并用 `copilot-deliver init --force --dry-run --json` 预览覆盖计划；普通 `init` 对已存在的托管文件是跳过，不覆盖。
 

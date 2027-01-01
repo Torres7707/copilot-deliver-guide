@@ -159,7 +159,7 @@ copilot-deliver checkpoint --run order-export-20270101 --stage 1 \
 
 Evidence mode comes from the frozen spec:
 
-- `ui` (default) uses Playwright tests, screenshots, and axe accessibility checks. In the demo, AC-1 through AC-4 of `docs/specs/order-export.md` are all `ui` criteria (no `[logic]` tag), so CSV escaping is proven through the UI suite too.
+- `ui` (default) uses Playwright tests, screenshots, and axe accessibility checks. In the demo, AC-1 through AC-4 of `docs/specs/order-export.md` are all `ui` criteria (no `[logic]` tag), so a delivery of that spec would prove CSV escaping through the UI suite too; the spec is not implemented yet, so it has no tests or evidence yet, and the demo's existing tests and CI verify `orders-console` instead.
 - `logic` is declared with `[logic] [sources: src/your-file.ts]` and needs a unit/component test whose full title contains `AC-n`, plus coverage meeting `.copilot-deliver.json` thresholds (defaults: 80% lines, 75% branches). This is for pure logic in your own spec, not a relabel of the demo's existing UI ACs. Never downgrade a `ui` criterion to `logic` to skip screenshots or axe.
 
 Stage 2 is the **inner red-green loop**: take one small slice at a time — one failing test, minimal production code to make it pass, keep the change narrow. Do not batch speculative abstractions or weaken tests. When the slices are in place, run the gates. Use only the block that applies to your project and baseline; do not run both the standard and demo blocks, or the demo will be audited twice.

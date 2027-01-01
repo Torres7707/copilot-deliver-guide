@@ -113,14 +113,14 @@ copilot-deliver 不写死模型名。可用模型因用户、提供商、订阅�
 
 ### 测试保护、新 E2E 测试和跳过测试的禁令
 
-- **既有验收测试不能削弱。** 不要去改现有测试来削弱断言、跳过用例、删用例，也不要把测试文件删掉或改名挪走。钩子的硬保护只覆盖匹配 `protectedPaths` 的路径（比如默认配置里的 `tests/e2e/`）；不在 `protectedPaths` 里的测试文件，编辑时不会被钩子自动拦，但 `audit` 仍然会检查所有变更的测试文件并报反作弊错误，比如 `test-file-deleted`、`test-cases-decreased`、`test-skips-increased`、`test-only-present`、`test-todo-increased`、`test-assertions-decreased`、`suppression-comments-increased`。
+- **既有验收测试不能削弱。** 不要去改现有测试来削弱断言、跳过用例、删用例，也不要把测试文件删掉或改名挪走。对测试文件来说，钩子的硬保护只覆盖匹配 `protectedPaths` 的路径（比如默认配置里的 `tests/e2e/`）；不在 `protectedPaths` 里的测试文件，编辑时不会被钩子自动拦，但 `audit` 仍然会检查所有变更的测试文件并报反作弊错误，比如 `test-file-deleted`、`test-cases-decreased`、`test-skips-increased`、`test-only-present`、`test-todo-increased`、`test-assertions-decreased`、`suppression-comments-increased`。
 - **配置削弱也会被拦。** 放松 `tsconfig` 严格度、削弱或关掉 ESLint 规则、扩大 ESLint ignore、加测试重试次数、降低或删掉覆盖率阈值、关掉覆盖率、开 `passWithNoTests`、删改关键 `package.json` 脚本，都会被判为反作弊。
 - **新 E2E 测试可以在限制内迭代。** 相对交付基线还不存在的 `tests/e2e/` 测试文件，实现期间可以创建并反复编辑：先落盘，再 `git add tests/e2e/order-export.spec.ts`（文件还不存在时可以用 `git add --dry-run` 探测；真正 `git add` 要求文件已经在盘上）。shell 重定向（`>` / `>>`，含带引号的 heredoc）也只能创建或追加这类新测试文件。要享受 `protected-path-modified` 豁免，文件必须是新添加（状态 `A`）、位于 `tests/e2e/` 且是测试文件，并且匹配它的每一条 `protectedPaths` 规则都是 E2E 目录规则（`tests/e2e` 或 `tests/e2e/**`）。如果你还保护了更宽的目录（比如 `tests/`），新加的 E2E 测试按设计仍会被拦。受保护路径里基线已有的测试仍严格禁止编辑/删除/改名/移动，新 E2E 文件照样会过 AST 检查，看有没有 skip、focus、todo 和抑制注释；不在 `protectedPaths` 里的测试靠 `audit` 的测试指标兜底，而不是钩子硬拦。
 - **跳过测试是禁令。** 不要加 `.skip`、`.fixme`、`.only`、`.todo`，不要削弱断言，也不要在配置命令里用 `--passWithNoTests`、`|| true`、`--no-verify`。CI 里 `verify` 会拒绝 `SKIP_*` / `NO_VERIFY` / `HUSKY=0` 绕过变量，跑了零条测试也直接失败。
 
 ### 订单导出示例里的证据模式
 
-贯穿示例的 spec `docs/specs/order-export.md` 在 demo 仓库里已经存在，别覆盖它。它的四条验收标准默认都是 UI 证据：靠 Playwright 测试、截图哈希和 axe 检查证明。只有当 spec 明确把某条标成逻辑证据（例如 `[logic] [sources: src/lib/format.ts]`）时，才切到单测加覆盖率的证据方式。不要为了躲截图，把基线里已经是 UI 的 AC 降级成 logic；`audit` 会报 `ac-evidence-mode-downgraded`。
+贯穿示例的 spec `docs/specs/order-export.md` 在 demo 仓库里已经存在，别覆盖它。它尚未实现，目前没有测试或证据。它的四条验收标准默认都是 UI 证据，所以交付时要靠 Playwright 测试、截图哈希和 axe 检查来证明。只有当 spec 明确把某条标成逻辑证据（例如 `[logic] [sources: src/lib/format.ts]`）时，才切到单测加覆盖率的证据方式。不要为了躲截图，把基线里已经是 UI 的 AC 降级成 logic；`audit` 会报 `ac-evidence-mode-downgraded`。
 
 **跑一遍门禁大概要多久（经验估算）：** `audit` 是差异和 AST 扫描，通常几秒级；`verify` 主要耗在你配置的检查上，小项目常见几十秒到几分钟，E2E 套件大就更久。实际时间取决于仓库、测试套件和机器。
 

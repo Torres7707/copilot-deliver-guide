@@ -61,20 +61,20 @@ copilot-deliver 干活前先看你的规格（spec）。spec 写得清楚，后�
 > **推荐：** 沿用订单控制台现有的 403 处理，不渲染汇总栏，也不显示导出控件（demo 现有 `order-export.md` 就是这么约定的，下面草稿的 `Error` 状态也这么写）；另一种是保留汇总栏、只把导出按钮置灰并说明无权限。
 >
 > **Q4：`GET /api/orders` 请求返回 500 时页面怎么处理？**
-> **推荐：** 不渲染汇总栏和导出控件，走现有错误面板并提供重试。这正是草稿里 `Error` 状态和 AC-4 写的内容，所以失败行为草稿已经覆盖，不用再加一条验收标准。这个问题只管列表请求；客户端生成 CSV 本身失败怎么办是另一个决策，不在这份 spec 里。
+> **推荐：** 不渲染汇总栏和导出控件，走现有错误面板并提供重试。这和下面草稿里的 `Error` 状态一致（500 状态下不渲染，并使用现有错误面板和重试），AC-4 也已经把导出控件在服务端错误状态下设为不可用，所以失败行为草稿已经覆盖，不用再加一条验收标准。这个问题只管列表请求；客户端生成 CSV 本身失败怎么办是另一个决策，不在这份 spec 里。
 
 ### 两次确认再落盘
 
 分轮问题都答完后，还有两次确认：
 
-1. **第一次确认：复述范围与边界。** 用大白话把刚谈好的内容说回给需求方确认，例如：「导出的是屏幕上实际渲染出来的订单，按显示顺序，包括本次会话里新建的订单（控制台把它们放在接口筛选结果前面）；CSV 是七列 `id,customer,email,status,itemsCount,total,createdAt`，`email` 只针对你本来就有权查看的订单，不带来列表之外的权限；不设行数上限也不截断；不新增后端接口或字段，CSV 在客户端生成；403 时不渲染汇总栏和导出控件；500 走现有错误面板；不做 XLSX/PDF、服务端导出或导出历史。对吗？」这一步只确认理解，不写文件。
+1. **第一次确认：复述范围与边界。** 用大白话把刚谈好的内容说回给需求方确认，例如：「导出的是屏幕上实际渲染出来的订单，按显示顺序，包括本次会话里新建的订单（控制台把它们放在接口筛选结果前面）；CSV 是七列 `id,customer,email,status,itemsCount,total,createdAt`，`email` 只针对你本来就有权查看的订单，不带来列表之外的权限；不设行数上限也不截断；不新增后端接口或字段，CSV 在客户端生成；403 时不渲染汇总栏和导出控件；500 走现有错误面板并提供重试；不做 XLSX/PDF、服务端导出或导出历史。对吗？」这一步只确认理解，不写文件。
 2. **第二次确认：完整草稿和目标路径。** 把完整、符合 `docs/specs/_template.md` 的草稿贴出来，包含标题、状态、负责人、六个章节，并写明准备写入的路径（本章统一是 `docs/specs/order-export.md`），明确请需求方批准。只有对方明确批准后才写入；没批准就继续改草稿。
 
 **未决事项绝不进草稿。** 只要还有问题没答——业务方可能还想加的数量上限、错误面板的确切文案、负责人——这份草稿就还不是最终草稿：继续分轮问，直到答案敲定，文件保持 `Status: Draft`。草稿某一段里出现「TBD」、省略号或问号，就说明这一轮还没结束；这不是把未决事项带进完整草稿的方式。
 
 ### 完整模板示例
 
-目标路径：`docs/specs/order-export.md`。下面这份完整草稿沿用 demo 现有的同名文件，并补上这次访谈敲定的两个决策：导出渲染出来的行（含本次会话新建的订单），以及固定七列和 `email` 的范围。**demo 里已经有这个文件，不要覆盖它**；普通项目手写时才写到这个路径，并确认标题、负责人和状态符合你的仓库约定（demo 现有文件写的是 `Status: Ready for delivery (not yet implemented)`、`Owner: @maintainers`）。
+目标路径：`docs/specs/order-export.md`。下面这份完整草稿沿用 demo 现有的同名文件，并写明这次访谈敲定的决策：导出渲染出来的行（含本次会话新建的订单）、固定七列和 `email` 的范围，以及 500 状态下使用现有错误面板并提供重试。**demo 里已经有这个文件，不要覆盖它**；普通项目手写时才写到这个路径，并确认标题、负责人和状态符合你的仓库约定（demo 现有文件写的是 `Status: Ready for delivery (not yet implemented)`、`Owner: @maintainers`）。
 
 ```markdown
 # Order Export
@@ -99,7 +99,7 @@ filtered result, so orders created in this session are included as well.
 
 - **Loading**: the summary bar and export control render as disabled placeholders until the list resolves.
 - **Empty**: the summary bar shows zero counts; the export control is disabled with an accessible explanation.
-- **Error**: in the 403 and 500 states the summary bar and export control are not rendered.
+- **Error**: in the 403 and 500 states the summary bar and export control are not rendered; the 500 state uses the existing error panel with retry.
 - **Success**: the summary bar shows live aggregates; the export control downloads the rendered rows.
 
 ## Responsive Viewports
@@ -123,7 +123,7 @@ filtered result, so orders created in this session are included as well.
 
 本例渲染出来的列表有两个来源：`src/mocks/handlers.ts` 按 `status` 和 `q` 过滤静态的 `ORDERS` 样本，`src/App.tsx` 把本次会话新建的订单放在该结果前面。渲染出来的行因此和接口的筛选结果不是同一批数据——这正是草稿要导出渲染行、并按显示顺序导出的原因，也是七列和 `email` 范围要写清楚、而不是默认带过的原因。这份草稿回答的就是上面 Q1–Q4 的推荐答案。
 
-**logic AC 和 demo 的 UI AC 要分清：** demo 现有 `docs/specs/order-export.md` 的 AC-1..AC-4 全部是默认的 `ui` 证据模式（连 AC-3 的 CSV 转义也没标 `[logic]`），靠 Playwright 测试、截图哈希和 axe 检查证明。不要把 demo 那四条当成 logic 示例。如果你在自己的项目里把 CSV 转义写成纯逻辑 AC，可以这样声明：
+**logic AC 和 demo 的 UI AC 要分清：** demo 现有 `docs/specs/order-export.md` 的 AC-1..AC-4 全部是默认的 `ui` 证据模式（连 AC-3 的 CSV 转义也没标 `[logic]`），所以交付这份 spec 时它们要靠 Playwright 测试、截图哈希和 axe 检查来证明；但这份 spec 尚未实现，目前没有测试或证据。不要把 demo 那四条当成 logic 示例。如果你在自己的项目里把 CSV 转义写成纯逻辑 AC，可以这样声明：
 
 ```markdown
 - **AC-3** [logic] [sources: src/lib/csv.ts]: CSV values containing commas, double quotes, or newlines are quoted correctly.
@@ -135,7 +135,7 @@ filtered result, so orders created in this session are included as well.
 
 - `docs/specs/` 和 `schemas/` 在交付过程中受保护：`preToolUse` 钩子会拦截对 `docs/specs/` 等受保护路径的修改；spec 获批放进 `docs/specs/` 后，交付规则把它冻结住，Stage 0 只读检查，Stage 1/2 不能改，发现契约冲突就停下写 `BLOCKED.md` 并走人工批准。冻结靠的是钩子和规则，不是交付启动时就算出的哈希：spec 的 SHA-256 在证据阶段计算，并作为 `specSha256` 记进证据清单，`copilot-deliver evidence --check` 会拿它和文件比对。
 - 如果钩子拦住了 agent 写入 `docs/specs/order-export.md`，不要让 agent 绕过钩子或强改权限；把已批准的草稿交给有权限的人（仓库负责人或 CODEOWNERS 审阅人）按正常审阅流程落盘，再开始 `/deliver`。
-- 获批之后，由人工把 spec 和 `init` 生成的脚手架提交到可信基线，再开始交付。Runner 的 worktree 是从这个基线建的，只有 spec 已经提交进去，worktree 里才有它；没提交的 spec 会退回读工作区副本，于是交付过程和 `copilot-deliver evidence --check --spec <path>` 可能看的是两个文件。先提交，spec、基线配置和证据才指向同一份文件。
+- 获批之后，由人工把 spec 和 `init` 生成的脚手架提交好，再开始交付。工作树来源和审计基线是两回事：Runner 首次会从你当前的分支（或 detached `HEAD` 时的当前提交）创建 worktree，同一 slug 已有 worktree 时则复用；它 Stage 2 的审计把当前分支名（或 detached 时的 SHA）当作基线 ref，而单独跑 `copilot-deliver audit` 默认用 `origin/main`（没有就退到 `main`）。spec 已经提交在当前分支上时，新建的 worktree 里会有它；但复用的 worktree 会保留里面已有的内容，而且对于仓库内的 spec 路径，只要 worktree 里存在这个文件，Runner 就会优先用 worktree 里的版本——哪怕它是过时的——只有 worktree 里缺这个文件时才回读源路径。启动前先检查 worktree 里的 spec 和你要交付的 spec 是否一致，这样交付过程和 `copilot-deliver evidence --check --spec <path>` 看的才是同一份文件。
 - 不要覆盖 demo 已有的 `docs/specs/order-export.md`；想练手就换一个目标文件名，或在普通项目里写同名文件。访谈只产出这一份 spec，不该顺手改应用代码、测试、schema、配置或其他 spec。
 
 ## 模板在哪

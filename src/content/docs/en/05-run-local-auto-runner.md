@@ -7,11 +7,11 @@ chapter: auto-runner
 
 # Run: Local Auto-Runner
 
-The local auto-runner executes Stages 0–3 from the command line. It creates or reuses an isolated worktree based on your current branch or a detached `HEAD`, runs the pipeline with a configured driver, starts a fresh read-only verifier session for Stage 3, and opens a pull request when verification passes.
+The local auto-runner executes Stages 0–3 from the command line. It creates or reuses an isolated worktree based on your current branch (or a detached `HEAD`), runs the pipeline with a configured driver, starts a fresh read-only verifier session for Stage 3, and opens a pull request when verification passes. For a real PR, start from a target branch that is already pushed to `origin`: the runner uses your current branch name as the PR's `--base`, and on a detached `HEAD` it passes the commit SHA instead, so the branch can be pushed but PR creation can then fail.
 
 The examples below assume `copilot-deliver` is already available on your `PATH`. If you are using `npx` without a global install, see [Quickstart](/copilot-deliver-guide/en/02-quickstart/) for the prefix. The behavior described here matches copilot-deliver v0.1.2; older versions may differ.
 
-The running example is `docs/specs/order-export.md`. In the demo repository that file already exists, so do not overwrite it; its AC-1 through AC-4 are existing UI criteria backed by Playwright and axe, including the 403 and 500 states where the summary and export control are not rendered. The logic-evidence example in Chapter 06 uses a separate new spec for a pure function and is explicitly for a new project.
+The running example is `docs/specs/order-export.md`. In the demo repository that file already exists, so do not overwrite it; it is an unimplemented UI spec (`Status: Ready for delivery (not yet implemented)`), so it has no supporting tests or evidence yet. Its AC-1 through AC-4 are UI criteria, and any evidence shown for them is hypothetical; the demo's existing tests and CI verify the orders console (`orders-console`), not `order-export`, and their AC numbers cannot be reused for it. The logic-evidence example in Chapter 06 uses a separate new spec for a pure function and is explicitly for a new project.
 
 ## Configure two distinct models first
 
@@ -53,7 +53,7 @@ Each `watch` cycle checks **both** sources; `--label` does not turn the local sc
 
 An item is skipped when its run state is `succeeded`, `blocked`, `running`, or `awaiting_clarification`. With `--once` watch runs one cycle and exits; otherwise it sleeps for `runner.pollIntervalSeconds` (default 60) or `--interval` seconds. A watch cycle is a headless run, so it requires the two explicit distinct models even when the queue is empty. `watch` exits 0 only if every processed run returned `ok: true`; a blocked run makes it exit 1, while `awaiting_clarification` is `ok: true`.
 
-The plain output is a summary line only (`Watch completed after N iteration(s), M item(s).`). Per-item status lives in the `--json` report under `processed[].status`, or in the state files under `.copilot-deliver/state/`. If you only want one source, point `--specs-dir` at an empty directory to skip local specs.
+The plain output is a summary line only (`Watch completed after N iteration(s), M item(s).`, or `Watch failed after N iteration(s), M item(s).` when the result is not ok). Per-item status lives in the `--json` report under `processed[].status`, or in the state files under `.copilot-deliver/state/`. If you only want one source, point `--specs-dir` at an empty directory to skip local specs.
 
 ### Commands to start a delivery
 
@@ -112,9 +112,9 @@ Watch handles issues in two steps. It first resumes the runs that are already pa
 
 The auto-runner does not implement in your current checkout. It creates a worktree under `.copilot-deliver/worktrees/`, works on a branch with the `deliver/` prefix, and keeps run state under `.copilot-deliver/state/` (`<runId>.json` plus clarification question files). `init` adds `.copilot-deliver/` to `.gitignore`, so worktrees, state, evidence output, and logs stay out of the repository history.
 
-The worktree is created from the commit your checkout is on: the current branch name, or `HEAD` itself when you are on a detached HEAD. A worktree already sitting at that path, or a branch already carrying that name, is **reused** instead of recreated, so a rerun continues in the same tree with whatever it already contains.
+The worktree is created from the commit your checkout is on: the current branch name, or `HEAD` itself when you are on a detached HEAD. A worktree already sitting at that path, or a branch already carrying that name, is **reused** instead of recreated, so a rerun continues in the same tree with whatever it already contains—even if you switch source branches, the same spec slug still maps to `.copilot-deliver/worktrees/<slug>` and branch `deliver/<slug>`.
 
-The runner installs nothing: not your project's dependencies, and not the Playwright browsers. The delivery worktree is a plain checkout of the base commit, so `node_modules` and the browser cache are whatever you make them. Two consequences follow. Commit the spec and the scaffolding (hooks, config) before you start, because the worktree only holds committed files and an uncommitted spec is not part of the delivery commit. And make the dependencies usable inside the worktree—by installing them there, or by linking an existing `node_modules` and sharing the same Playwright browser cache—before the stages run the tests.
+The runner installs nothing: not your project's dependencies, and not the Playwright browsers. The delivery worktree is a plain checkout of the commit it was created from, so `node_modules` and the browser cache are whatever you make them. Two consequences follow. Commit the spec and the scaffolding (hooks, config) on your current branch before you start, because a fresh worktree only holds committed files; and check consistency before starting: for a repo-local spec path, the runner uses the worktree copy whenever that file exists there, even an older version left by a reused worktree, falling back to the source path only when the file is missing in the worktree. For the first run, pre-create the matching worktree—path `.copilot-deliver/worktrees/<slug>`, branch `deliver/<slug>` (for `docs/specs/order-export.md` the slug is `order-export`), for example `git worktree add -b deliver/order-export .copilot-deliver/worktrees/order-export`—and install dependencies and Playwright browsers inside it; the runner reuses an existing worktree at that path or branch. Alternatively, install dependencies in the worktree it creates, or link an existing `node_modules` and share the Playwright browser cache, before the stages run the tests.
 
 Typical layout:
 
@@ -129,7 +129,7 @@ Typical layout:
 
 ## What Stage 2 gates on
 
-Stage 2 implements the spec inside the delivery worktree and then runs two gates there: the project's `verify` commands (typecheck, lint, unit tests, build, and the e2e suite as configured) and the **native** `copilot-deliver audit` of the diff against the base ref. A round only passes when both reports are `ok`; otherwise the failures go back to the implementer, and the circuit breaker trips after `runner.maxRepairRounds` consecutive identical failures.
+Stage 2 implements the spec inside the delivery worktree and then runs two gates there: the project's `verify` commands (typecheck, lint, unit tests, build, and the e2e suite as configured) and the **native** `copilot-deliver audit` of the diff against the base ref it passes for the worktree (your current branch name, or the commit SHA on a detached `HEAD`). A round only passes when both reports are `ok`; otherwise the failures go back to the implementer, and the circuit breaker trips after `runner.maxRepairRounds` consecutive identical failures.
 
 That audit is the native one, and its `report.ok` is strict: in `enforce` mode any unwaived error finding fails the round, governance-only ones included. The demo's `node scripts/audit-gate.mjs` wrapper is a separate, looser entry point that the runner never calls—it exists for the demo's UI and manual runs and for CI. See [Verifier Handoff](/copilot-deliver-guide/en/06-verifier-handoff/) for the demo's audit and evidence flow.
 

@@ -34,14 +34,14 @@ copilot-deliver ships no default model id. Use model names that exist in your ow
 # Deliver a local spec file
 copilot-deliver run docs/specs/<feature>.md
 
-# Deliver a GitHub issue with the optional Copilot CLI driver
-copilot-deliver run #42 --driver copilot-cli
+# Deliver a GitHub issue with the optional Copilot CLI driver (quote the issue reference)
+copilot-deliver run '#42' --driver copilot-cli
 
 # Poll labeled GitHub issues once and exit
 copilot-deliver watch --once --label ready-for-ai
 ```
 
-`run` accepts a spec path or an issue number. `watch` polls GitHub issues with the configured label (default `ready-for-ai`) or a local specs directory (default `docs/specs`, overridable with `--specs-dir`), and skips specs that already succeeded, blocked, are running, or await clarification.
+`run` accepts a spec path or an issue number. Quote the issue reference (`'#42'`): in POSIX shells such as `sh`, `zsh`, and `bash`, an unquoted `#` starts a comment, so `copilot-deliver run #42` would leave the CLI without its issue argument. `watch` polls GitHub issues with the configured label (default `ready-for-ai`) or a local specs directory (default `docs/specs`, overridable with `--specs-dir`), and skips specs that already succeeded, blocked, are running, or await clarification.
 
 Common options:
 

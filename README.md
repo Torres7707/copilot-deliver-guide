@@ -4,8 +4,8 @@ Bilingual (English / Simplified Chinese) tutorial site for [copilot-deliver](htt
 
 ## Live site
 
-- English: https://Torres7707.github.io/copilot-deliver-guide/en/
-- 简体中文: https://Torres7707.github.io/copilot-deliver-guide/zh/
+- English: https://torres7707.github.io/copilot-deliver-guide/en/01-what-is-copilot-deliver/
+- 简体中文: https://torres7707.github.io/copilot-deliver-guide/zh/01-what-is-copilot-deliver/
 
 The site is served under the `/copilot-deliver-guide` base path configured in `astro.config.mjs`.
 

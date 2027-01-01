@@ -31,7 +31,7 @@ copilot-deliver 干活前先看你的规格（spec）。spec 写得清楚，后�
 按编号提问，每个问题给出推荐答案；在我批准最终草稿之前，不要创建或修改任何文件。
 ```
 
-技能会先给出第一轮前沿问题（编号问题 + 推荐答案），仓库事实由它自己查，完整草稿先在对话里贴出来；只有你明确批准之后，它才会写进 `docs/specs/`。
+技能先读仓库、再提问：能从代码里查到的事实它自己先查清，然后才发出第一轮前沿问题（编号问题 + 推荐答案）。完整草稿先在对话里贴出来；只有你明确批准之后，它才会写进 `docs/specs/`。
 
 ### 先调查，再分轮问
 
@@ -43,38 +43,38 @@ copilot-deliver 干活前先看你的规格（spec）。spec 写得清楚，后�
 
 > 需求方说：「把订单导出成表格。」
 
-**第一轮**先定范围，问「只导出屏幕上这几行，还是导出所有符合筛选条件的订单？」：
+**第一轮**先定范围，问「导出当前页，还是所有符合筛选条件的订单？」：
 
-> **Q1：只导出屏幕上这几行，还是导出所有符合筛选条件的订单？**
+> **Q1：导出当前页，还是所有符合筛选条件的订单？**
 >
-> - 只导出现在可见的行：列表当前显示的那几行。
-> - 全部符合筛选条件的订单：当前状态筛选和搜索词命中的全部订单。
+> - 导出当前页：屏幕上现在显示的那几行。
+> - 导出所有符合筛选条件的订单：接口按当前状态筛选和搜索词返回的全部订单。
 >
-> **推荐：全部符合筛选条件的订单。** 理由：操作者通常要对筛选结果做离线处理；仓库事实是接口为 `GET /api/orders`（接受 `status`、`q` 参数，返回 `OrderList`），**没有分页参数**。本例里这意味着当前可见的行已经是全部筛选结果，两个选项其实重合；所以草稿写「当前可见的订单」就等于「符合当前筛选和搜索词的全部订单」，前提是草稿写清「接口不分页」这件事。
+> **推荐：导出当前页——也就是实际渲染在屏幕上的那些订单，按显示顺序。** 理由：渲染出来的列表和接口的筛选结果不是同一批数据。`src/mocks/handlers.ts` 只是按 `status` 和 `q` 过滤静态的 `ORDERS` 样本，而 `src/App.tsx` 会把本次会话里新建的订单插到该结果前面（`[...createdOrders, ...listState.orders]`），所以新建的订单即使不符合当前筛选也会渲染出来。导出渲染出来的行，CSV 才和屏幕一致；导出接口的筛选结果，会悄悄丢掉这些行。
 
-收到「全部符合筛选条件的订单」这个回答后，再追问依赖它的数量上限、权限和失败行为（仍是假设情境，具体选项和数值要由业务方拍板）：
+收到 Q1 的回答后，再追问依赖它的导出列、`email` 的范围与权限、数量上限，以及列表请求失败时的行为（仍是假设情境，具体选项和数值要由业务方拍板）：
 
-> **Q2：单次导出的数量上限是多少？** 超过上限是截断、拒绝并提示，还是先弹窗确认？
-> **推荐：** 不设行数上限，也不截断——导出全部筛选结果，CSV 在客户端生成。如果业务方后来想要上限，那是一个新决策：要拿到具体行数和超限提示方式，并在草稿定稿前敲定，不要留占位。
+> **Q2：CSV 包含哪些列？`email` 这一列可以导出吗？单次导出的数量上限是多少？** 超过上限是截断、拒绝并提示，还是先弹窗确认？
+> **推荐：** 就导出列表行的七列——`id,customer,email,status,itemsCount,total,createdAt`——`email` 对每一行都带上，但只针对操作者本来就有权查看的订单；导出不会带来列表之外的任何权限。不设行数上限，也不截断：CSV 装下全部渲染出来的行。如果业务方后来想要上限，那是一个新决策：要拿到具体行数和超限提示方式，并在草稿定稿前敲定，不要留占位。
 >
 > **Q3：`GET /api/orders` 返回 403 时页面怎么处理？**
 > **推荐：** 沿用订单控制台现有的 403 处理，不渲染汇总栏，也不显示导出控件（demo 现有 `order-export.md` 就是这么约定的，下面草稿的 `Error` 状态也这么写）；另一种是保留汇总栏、只把导出按钮置灰并说明无权限。
 >
-> **Q4：500 或导出本身失败时怎么办？**
-> **推荐：** 403 和 500 都不渲染汇总栏和导出控件，走现有错误面板并提供重试。这正是草稿里 `Error` 状态和 AC-4 写的内容，所以失败行为草稿已经覆盖，不用再加一条验收标准。
+> **Q4：`GET /api/orders` 请求返回 500 时页面怎么处理？**
+> **推荐：** 不渲染汇总栏和导出控件，走现有错误面板并提供重试。这正是草稿里 `Error` 状态和 AC-4 写的内容，所以失败行为草稿已经覆盖，不用再加一条验收标准。这个问题只管列表请求；客户端生成 CSV 本身失败怎么办是另一个决策，不在这份 spec 里。
 
 ### 两次确认再落盘
 
 分轮问题都答完后，还有两次确认：
 
-1. **第一次确认：复述范围与边界。** 用大白话把刚谈好的内容说回给需求方确认，例如：「导出的是当前状态筛选加搜索命中的全部订单，本例没有分页，所以可见的行就是这一整份结果；不新增后端接口或字段，CSV 在客户端生成；不设行数上限也不截断，CSV 里是筛选结果的全部行；403 时不渲染汇总栏和导出控件；500 走现有错误面板；不做 XLSX/PDF、服务端导出或导出历史。对吗？」这一步只确认理解，不写文件。
+1. **第一次确认：复述范围与边界。** 用大白话把刚谈好的内容说回给需求方确认，例如：「导出的是屏幕上实际渲染出来的订单，按显示顺序，包括本次会话里新建的订单（控制台把它们放在接口筛选结果前面）；CSV 是七列 `id,customer,email,status,itemsCount,total,createdAt`，`email` 只针对你本来就有权查看的订单，不带来列表之外的权限；不设行数上限也不截断；不新增后端接口或字段，CSV 在客户端生成；403 时不渲染汇总栏和导出控件；500 走现有错误面板；不做 XLSX/PDF、服务端导出或导出历史。对吗？」这一步只确认理解，不写文件。
 2. **第二次确认：完整草稿和目标路径。** 把完整、符合 `docs/specs/_template.md` 的草稿贴出来，包含标题、状态、负责人、六个章节，并写明准备写入的路径（本章统一是 `docs/specs/order-export.md`），明确请需求方批准。只有对方明确批准后才写入；没批准就继续改草稿。
 
 **未决事项绝不进草稿。** 只要还有问题没答——业务方可能还想加的数量上限、错误面板的确切文案、负责人——这份草稿就还不是最终草稿：继续分轮问，直到答案敲定，文件保持 `Status: Draft`。草稿某一段里出现「TBD」、省略号或问号，就说明这一轮还没结束；这不是把未决事项带进完整草稿的方式。
 
 ### 完整模板示例
 
-目标路径：`docs/specs/order-export.md`。下面这份完整草稿与 demo 现有的同名文件遵循同样的决策，演示第二次确认时该贴什么。**demo 里已经有这个文件，不要覆盖它**；普通项目手写时才写到这个路径，并确认标题、负责人和状态符合你的仓库约定（demo 现有文件写的是 `Status: Ready for delivery (not yet implemented)`、`Owner: @maintainers`）。
+目标路径：`docs/specs/order-export.md`。下面这份完整草稿沿用 demo 现有的同名文件，并补上这次访谈敲定的两个决策：导出渲染出来的行（含本次会话新建的订单），以及固定七列和 `email` 的范围。**demo 里已经有这个文件，不要覆盖它**；普通项目手写时才写到这个路径，并确认标题、负责人和状态符合你的仓库约定（demo 现有文件写的是 `Status: Ready for delivery (not yet implemented)`、`Owner: @maintainers`）。
 
 ```markdown
 # Order Export
@@ -84,22 +84,23 @@ copilot-deliver 干活前先看你的规格（spec）。spec 写得清楚，后�
 
 ## Summary
 
-Operators can see an aggregate summary of the currently visible orders and export exactly those
-orders to a CSV file. The summary and export follow the active status filter and search term.
+Operators can see an aggregate summary of the orders rendered in the list and export exactly those
+rows to a CSV file, in display order. The export follows the rendered rows rather than the API's
+filtered result, so orders created in this session are included as well.
 
 ## Acceptance Criteria
 
 - **AC-1**: A summary bar above the order list shows the visible order count, summed order total, and summed item count, updating when the status filter or search term changes.
-- **AC-2**: An "Export CSV" control downloads `orders.csv` with header `id,customer,email,status,itemsCount,total,createdAt`; data rows contain exactly the currently visible orders in display order.
+- **AC-2**: An "Export CSV" control downloads `orders.csv` with header `id,customer,email,status,itemsCount,total,createdAt`; data rows contain exactly the orders rendered in the list, in display order, including orders created in this session, and carry the email address of every exported row.
 - **AC-3**: CSV values containing commas, double quotes, or newlines are quoted and escaped so each value stays in one column.
-- **AC-4**: When there are no visible orders, the export control is disabled with an accessible explanation; in loading, forbidden, and server-error states it is unavailable.
+- **AC-4**: When the list renders no orders, the export control is disabled with an accessible explanation; in loading, forbidden, and server-error states it is unavailable.
 
 ## UI States
 
 - **Loading**: the summary bar and export control render as disabled placeholders until the list resolves.
 - **Empty**: the summary bar shows zero counts; the export control is disabled with an accessible explanation.
 - **Error**: in the 403 and 500 states the summary bar and export control are not rendered.
-- **Success**: the summary bar shows live aggregates; the export control downloads the visible rows.
+- **Success**: the summary bar shows live aggregates; the export control downloads the rendered rows.
 
 ## Responsive Viewports
 
@@ -117,9 +118,10 @@ orders to a CSV file. The summary and export follow the active status filter and
 - Server-side export endpoints, streaming, or scheduled exports.
 - Additional export formats such as XLSX or PDF.
 - Persisting export history or audit logs.
+- Exporting orders or customer fields the operator may not see.
 ```
 
-本例的 `GET /api/orders` 没有分页参数，所以草稿里的「当前可见的订单」和 Q1 的「符合筛选条件的全部订单」是同一批数据，CSV 里就是筛选结果的全部行、没有截断。这份草稿回答的就是上面 Q1–Q4 的推荐答案。
+本例渲染出来的列表有两个来源：`src/mocks/handlers.ts` 按 `status` 和 `q` 过滤静态的 `ORDERS` 样本，`src/App.tsx` 把本次会话新建的订单放在该结果前面。渲染出来的行因此和接口的筛选结果不是同一批数据——这正是草稿要导出渲染行、并按显示顺序导出的原因，也是七列和 `email` 范围要写清楚、而不是默认带过的原因。这份草稿回答的就是上面 Q1–Q4 的推荐答案。
 
 **logic AC 和 demo 的 UI AC 要分清：** demo 现有 `docs/specs/order-export.md` 的 AC-1..AC-4 全部是默认的 `ui` 证据模式（连 AC-3 的 CSV 转义也没标 `[logic]`），靠 Playwright 测试、截图哈希和 axe 检查证明。不要把 demo 那四条当成 logic 示例。如果你在自己的项目里把 CSV 转义写成纯逻辑 AC，可以这样声明：
 
@@ -133,6 +135,7 @@ orders to a CSV file. The summary and export follow the active status filter and
 
 - `docs/specs/` 和 `schemas/` 在交付过程中受保护：`preToolUse` 钩子会拦截对 `docs/specs/` 等受保护路径的修改；spec 获批放进 `docs/specs/` 后，交付规则把它冻结住，Stage 0 只读检查，Stage 1/2 不能改，发现契约冲突就停下写 `BLOCKED.md` 并走人工批准。冻结靠的是钩子和规则，不是交付启动时就算出的哈希：spec 的 SHA-256 在证据阶段计算，并作为 `specSha256` 记进证据清单，`copilot-deliver evidence --check` 会拿它和文件比对。
 - 如果钩子拦住了 agent 写入 `docs/specs/order-export.md`，不要让 agent 绕过钩子或强改权限；把已批准的草稿交给有权限的人（仓库负责人或 CODEOWNERS 审阅人）按正常审阅流程落盘，再开始 `/deliver`。
+- 获批之后，由人工把 spec 和 `init` 生成的脚手架提交到可信基线，再开始交付。Runner 的 worktree 是从这个基线建的，只有 spec 已经提交进去，worktree 里才有它；没提交的 spec 会退回读工作区副本，于是交付过程和 `copilot-deliver evidence --check --spec <path>` 可能看的是两个文件。先提交，spec、基线配置和证据才指向同一份文件。
 - 不要覆盖 demo 已有的 `docs/specs/order-export.md`；想练手就换一个目标文件名，或在普通项目里写同名文件。访谈只产出这一份 spec，不该顺手改应用代码、测试、schema、配置或其他 spec。
 
 ## 模板在哪

@@ -31,7 +31,7 @@ Use the grill-spec skill to interview me about this request before writing anyth
 Ask me numbered questions with a recommended answer, and do not create or modify any file until I approve the final draft.
 ```
 
-The skill replies with the first frontier round of numbered questions and their recommended answers, investigates repository facts on its own, and presents the complete draft in chat. It writes to `docs/specs/` only after you approve that draft explicitly.
+The skill reads the repository first and asks second: it settles the facts it can find in the code, and only then sends the first frontier round of numbered questions with their recommended answers. It presents the complete draft in chat and writes to `docs/specs/` only after you approve that draft explicitly.
 
 ### Investigate first, then ask in rounds
 
@@ -43,38 +43,38 @@ The example below is a **hypothetical** order-export request (not behavior of ex
 
 > Stakeholder: "Let me export orders as a spreadsheet."
 
-**Round 1** settles scope by asking whether to export only the rows on screen or every order matching the filter:
+**Round 1** settles scope by asking whether to export the current page or every order matching the filter:
 
-> **Q1: Export only the rows on screen, or every order that matches the filter?**
+> **Q1: Export the current page, or every order matching the filter?**
 >
-> - Only what is on screen: the rows visible in the list right now.
-> - Every order matching the filter: all orders that match the active status filter and search term.
+> - Current page: the rows on screen right now.
+> - Every order matching the filter: all orders the API returns for the active status filter and search term.
 >
-> **Recommended: every order matching the filter.** Reason: operators usually want to work through the filtered result offline; the repository fact is that `GET /api/orders` accepts `status` and `q` and returns `OrderList`, **with no pagination parameters**. In this example that means the currently visible rows already are the complete filtered result set — the two options coincide — so the draft can say "the currently visible orders" and mean "every order matching the active filter and search term", as long as it states that the API does not paginate.
+> **Recommended: the current page—the orders actually rendered on screen, in display order.** Reason: the rendered list is not the same set as the API's filtered result. `src/mocks/handlers.ts` filters the static `ORDERS` sample by `status` and `q`, but `src/App.tsx` puts orders created in this browser session in front of that result (`[...createdOrders, ...listState.orders]`), so a newly created order is rendered even when the active filter would not match it. Exporting the rendered rows keeps the CSV equal to the screen; exporting the API's filtered set would silently drop those rows.
 
-After the answer "every order matching the filter," ask the dependent round about count limits, permissions, and failure behavior (still hypothetical; the business side owns the final choices and numbers):
+After the answer to Q1, ask the dependent round about the exported columns, the permission to include them, the row limit, and what happens when the list request fails (still hypothetical; the business side owns the final choices and numbers):
 
-> **Q2: What is the maximum number of rows per export?** Above the limit, should we truncate, reject with a message, or confirm first?
-> **Recommended:** no row limit and no truncation — export the complete filtered result set and generate the CSV on the client. If the business later wants a cap, that is a new decision: get the exact row count and the over-limit message, and settle it before the draft is finalized instead of leaving a placeholder.
+> **Q2: Which columns does the CSV contain, may the `email` column be exported, and is there a row limit?** Above the limit, should we truncate, reject with a message, or confirm first?
+> **Recommended:** export exactly the seven columns of a list row—`id,customer,email,status,itemsCount,total,createdAt`—with `email` included for every exported row, and only for rows the operator is already allowed to see; the export grants no access beyond the list. Add no row limit and no truncation: the CSV holds every rendered row. If the business later wants a cap, that is a new decision—get the exact row count and the over-limit message, and settle it before the draft is finalized instead of leaving a placeholder.
 >
 > **Q3: What should the page do when `GET /api/orders` returns 403?**
 > **Recommended:** follow the order console's existing 403 behavior—do not render the summary bar or the export control (the demo's existing `order-export.md` already chooses this, and so does the draft's `Error` state below); the alternative is to keep the summary bar and disable only the export button with a no-permission explanation.
 >
-> **Q4: What happens on a 500 or when the export itself fails?**
-> **Recommended:** in both 403 and 500 states, do not render the summary bar or export control and use the existing error panel with retry. That is exactly what the draft's `Error` state and AC-4 say, so the failure behavior is already covered by the draft and needs no extra acceptance criterion.
+> **Q4: What should the page do when the `GET /api/orders` request returns 500?**
+> **Recommended:** do not render the summary bar or export control and use the existing error panel with retry. That is exactly what the draft's `Error` state and AC-4 say, so the failure behavior is already covered by the draft and needs no extra acceptance criterion. Keep this question scoped to the list request: how a client-side CSV generation fails is a separate decision and stays out of this spec.
 
 ### Two confirmations before writing
 
 Once the rounds are done, ask for two confirmations:
 
-1. **First confirmation: restate scope and boundaries.** Put the agreed outcome back in plain language and ask the stakeholder to confirm, for example: "We export every order matching the current status filter and search term, and in this example there is no pagination, so the visible rows are that whole set; no new backend endpoints or fields, and CSV generation stays on the client; no row limit and no truncation, so the CSV contains every row of the filtered result; on 403 the summary bar and export control are not rendered; on 500 we use the existing error panel; no XLSX/PDF, server-side export, or export history. Did I get that right?" This step confirms shared understanding only; nothing is written yet.
+1. **First confirmation: restate scope and boundaries.** Put the agreed outcome back in plain language and ask the stakeholder to confirm, for example: "We export the orders currently rendered on screen, in display order, including orders created in this session, which the console puts in front of the API's filtered list; the CSV has the seven columns `id,customer,email,status,itemsCount,total,createdAt`, with `email` included for rows you may already see and no access beyond the list; no row limit and no truncation; no new backend endpoints or fields, and CSV generation stays on the client; on 403 the summary bar and export control are not rendered; on a 500 we use the existing error panel; no XLSX/PDF, server-side export, or export history. Did I get that right?" This step confirms shared understanding only; nothing is written yet.
 2. **Second confirmation: complete draft and target path.** Show the complete, template-shaped draft with its title, status, owner, all six sections, and the target path (here `docs/specs/order-export.md`), and ask explicitly for approval. Write only after explicit approval; otherwise keep revising the draft.
 
 **An open decision never enters the draft.** If a question is still unanswered — a row cap the business might still want, the exact copy of the error panel, an owner — the draft is not the final draft: keep asking in rounds until the answer is settled, and keep the file at `Status: Draft`. A placeholder such as "TBD", an ellipsis, or a question mark in a draft section means a round is still open; it is not a way to carry an undecided item into the complete draft.
 
 ### Complete template example
 
-Target path: `docs/specs/order-export.md`. The draft below follows the same decisions as the demo's existing file of the same name and shows what the second confirmation should present. **The demo already has this file—do not overwrite it**; write to this path only when hand-writing in an ordinary project, and adjust the title, owner, and status to your repo conventions (the demo file uses `Status: Ready for delivery (not yet implemented)` and `Owner: @maintainers`).
+Target path: `docs/specs/order-export.md`. The draft below follows the demo's existing file of the same name and adds the two decisions this interview settled: export the rendered rows (including orders created in this session), and fix the seven columns and the scope of `email`. **The demo already has this file—do not overwrite it**; write to this path only when hand-writing in an ordinary project, and adjust the title, owner, and status to your repo conventions (the demo file uses `Status: Ready for delivery (not yet implemented)` and `Owner: @maintainers`).
 
 ```markdown
 # Order Export
@@ -84,22 +84,23 @@ Target path: `docs/specs/order-export.md`. The draft below follows the same deci
 
 ## Summary
 
-Operators can see an aggregate summary of the currently visible orders and export exactly those
-orders to a CSV file. The summary and export follow the active status filter and search term.
+Operators can see an aggregate summary of the orders rendered in the list and export exactly those
+rows to a CSV file, in display order. The export follows the rendered rows rather than the API's
+filtered result, so orders created in this session are included as well.
 
 ## Acceptance Criteria
 
 - **AC-1**: A summary bar above the order list shows the visible order count, summed order total, and summed item count, updating when the status filter or search term changes.
-- **AC-2**: An "Export CSV" control downloads `orders.csv` with header `id,customer,email,status,itemsCount,total,createdAt`; data rows contain exactly the currently visible orders in display order.
+- **AC-2**: An "Export CSV" control downloads `orders.csv` with header `id,customer,email,status,itemsCount,total,createdAt`; data rows contain exactly the orders rendered in the list, in display order, including orders created in this session, and carry the email address of every exported row.
 - **AC-3**: CSV values containing commas, double quotes, or newlines are quoted and escaped so each value stays in one column.
-- **AC-4**: When there are no visible orders, the export control is disabled with an accessible explanation; in loading, forbidden, and server-error states it is unavailable.
+- **AC-4**: When the list renders no orders, the export control is disabled with an accessible explanation; in loading, forbidden, and server-error states it is unavailable.
 
 ## UI States
 
 - **Loading**: the summary bar and export control render as disabled placeholders until the list resolves.
 - **Empty**: the summary bar shows zero counts; the export control is disabled with an accessible explanation.
 - **Error**: in the 403 and 500 states the summary bar and export control are not rendered.
-- **Success**: the summary bar shows live aggregates; the export control downloads the visible rows.
+- **Success**: the summary bar shows live aggregates; the export control downloads the rendered rows.
 
 ## Responsive Viewports
 
@@ -117,9 +118,10 @@ orders to a CSV file. The summary and export follow the active status filter and
 - Server-side export endpoints, streaming, or scheduled exports.
 - Additional export formats such as XLSX or PDF.
 - Persisting export history or audit logs.
+- Exporting orders or customer fields the operator may not see.
 ```
 
-In this example `GET /api/orders` has no pagination parameters, so "the currently visible orders" in the draft and "every order matching the filter" from Q1 are the same set, and the draft's CSV therefore holds every row of the filtered result with no truncation. The draft answers Q1–Q4 as they were recommended above.
+In this example the rendered list has two sources: `src/mocks/handlers.ts` filters the static `ORDERS` sample by `status` and `q`, and `src/App.tsx` puts orders created in this session in front of that result. The rendered rows are therefore not the same set as the API's filtered result, which is why the draft exports what is rendered, in display order, and why the seven columns and the scope of `email` are settled explicitly instead of being assumed. The draft answers Q1–Q4 as they were recommended above.
 
 **Keep logic ACs distinct from the demo's UI ACs:** all four ACs in the demo's existing `docs/specs/order-export.md` use the default `ui` evidence mode (even AC-3 for CSV escaping is not tagged `[logic]`), so they are proven by Playwright tests, screenshot hashes, and axe checks. Do not treat the demo's four ACs as a logic example. If your own project classifies CSV escaping as a pure-logic AC, declare it like this:
 
@@ -133,6 +135,7 @@ It then needs a unit test whose full title contains `AC-3` plus a coverage repor
 
 - `docs/specs/` and `schemas/` are protected during delivery: the `preToolUse` hook blocks writes to protected paths such as `docs/specs/`, and the delivery rules freeze an approved spec in `docs/specs/` for the run. Stage 0 reads it, Stages 1–2 cannot edit it, and a contract conflict stops with `BLOCKED.md` for human approval. The freeze is enforced by the hook and the rules, not by a hash taken at delivery start: the spec's SHA-256 is computed in the evidence stage and recorded in the manifest as `specSha256`, where `copilot-deliver evidence --check` compares it against the file.
 - If the hook blocks the agent from writing `docs/specs/order-export.md`, do not bypass the hook or loosen permissions. Hand the approved draft to someone authorized (the repo owner or the relevant CODEOWNERS reviewer) to commit through the normal review process, then start `/deliver`.
+- After the approval, a human commits the spec and the `init` scaffolding to the trusted base ref before the delivery starts. The runner builds its worktree from that base ref and only picks the spec up from the worktree when it is committed there; an uncommitted spec is read from the working copy instead, so the delivery and `copilot-deliver evidence --check --spec <path>` can end up looking at different files. Committing first keeps the spec, the base-ref config, and the evidence pointing at the same file.
 - Do not overwrite the demo's existing `docs/specs/order-export.md`; practice on a different target filename or in an ordinary project. The interview produces this one spec and should not touch application code, tests, schemas, config, or other specs.
 
 ## Where specs live and where the template comes from

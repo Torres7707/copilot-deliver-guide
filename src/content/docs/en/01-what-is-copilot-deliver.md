@@ -47,12 +47,16 @@ Read exit codes per command rather than treating every non-zero exit the same wa
 | --- | --- |
 | `checkpoint` | Same normalized fingerprint reaches the limit, or `contract_conflict` is recorded: writes `BLOCKED.md` and exits `3`; a normal checkpoint exits `0` |
 | `run` | Run blocked (breaker, contract conflict, verification failure, etc.) or errored: exit `1` |
-| `watch` | Any processed run failed or was blocked: exit `1` |
+| `watch` | Any processed run failed or was blocked: exit `1`; the plain output is only a one-line summary, so read `watch --json` for the per-item status |
 | Waiting for clarification | `run`/`watch` may exit `0`, but the status is `awaiting_clarification`; still read the status and the questions file or Issue reply—`0` does not mean delivered |
+
+Plain `watch` output is only a summary line (`Watch completed after N iteration(s), M item(s).`). To see what happened to each item, run `watch --json` and read `processed[].status` (`pending`, `running`, `awaiting_clarification`, `blocked`, `succeeded`, `failed`), or read the run state file under the runner's state directory (`.copilot-deliver/state/` by default). A summary line and a `0` exit code say nothing about the individual items.
 
 ### Stage 3: Evidence and independent verification
 
 The implementation is converted into a deterministic evidence manifest that keeps each acceptance criterion's evidence mode separate: `ui` criteria map to a Playwright test, screenshot hash, and axe accessibility result; `logic` criteria map to a passing unit or component test whose full title contains `AC-n` plus a coverage report. Every criterion records its test or artifact, evidence mode, and status. The manifest also records the spec's SHA-256 as `specSha256`, so `copilot-deliver evidence --check` can prove the delivered spec is the one the evidence was produced from. Then a fresh, read-only verifier reviews the diff and evidence.
+
+The per-criterion status is what counts: `verified`, `failed`, or `unverified`. A `ui` criterion needs a Playwright test, a screenshot hash, and an axe result; a run that produced no Playwright output leaves the criterion `unverified` (no mapped test) or `failed` (missing screenshot, unreadable axe result, or a reported violation) instead of quietly passing. In the VS Code Agent UI the acceptance tests run in front of you, so a missing screenshot or axe attachment is visible. A headless CLI run can end with items still missing and still print a summary, so read each criterion's status in the manifest rather than the summary line.
 
 In the VS Code Agent UI the implementation stops at `Pending read-only verifier`; you complete the handoff interactively and confirm in the model picker that the verifier uses a different model from the implementer. In the local auto-runner the verifier session starts automatically; see the next section for how models are checked.
 
@@ -84,11 +88,13 @@ When verification passes, the auto-runner opens a pull request whose body includ
 | | VS Code Agent UI (`vscode-ui`) | Local Auto-Runner (`vscode-agent` / `copilot-cli`) |
 | --- | --- | --- |
 | Entry | Select the `deliver` agent and run `/deliver docs/specs/order-export.md` | `copilot-deliver run docs/specs/order-export.md` or `watch` |
-| Workspace | Current checkout and branch | Isolated worktree under `.copilot-deliver/worktrees/` |
+| Workspace | Current checkout and branch | Isolated worktree under `.copilot-deliver/worktrees/`, created from the current branch (or from the current commit on a detached HEAD) and reused when it already exists |
 | Model setup | Pick a different verifier model in the UI and confirm the active model after handoff | Configure two distinct models; `copilot-cli` passes `--model` explicitly, while `vscode-agent` needs confirmation in the UI |
 | Handoff | Start `/deliver` manually and confirm the verification handoff | `code chat` dispatches stages; the verifier gets a fresh session |
 
 In short: UI mode is you clicking through VS Code and handing off verification manually; the Auto-Runner runs from the command line and hands off automatically, so it fits background use. Both modes share the same flow and gates; the difference is who presses the button.
+
+Two limits of the Auto-Runner are worth knowing before the first run. It does not install your project dependencies or browser binaries: install them yourself (including the Playwright browsers) before the run, or the verification and evidence stages fail for lack of a tool. And Stage 2 runs copilot-deliver's own audit against the base ref—it never calls a project-specific wrapper, so a repository that ships its own audit gate (like the demo's `scripts/audit-gate.mjs`) keeps that gate in its own CI.
 
 ## A quick time expectation
 

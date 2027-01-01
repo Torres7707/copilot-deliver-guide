@@ -49,12 +49,16 @@ Agent 每次只写能让失败测试变绿的最小改动，然后跑验证和�
 | --- | --- |
 | `checkpoint` | 同一个归一化错误指纹连续达到上限，或记录了 `contract_conflict`：写出 `BLOCKED.md`，退出码 `3`；正常记录成功为 `0` |
 | `run` | 运行被阻塞（熔断、契约冲突、验证失败等）或出错：退出码 `1` |
-| `watch` | 任意一轮处理的运行失败或被阻塞：退出码 `1` |
+| `watch` | 任意一轮处理的运行失败或被阻塞：退出码 `1`；普通输出只有一行汇总，要看每个条目的状态得用 `watch --json` |
 | 等待澄清 | `run`/`watch` 可能返回 `0`，但状态是 `awaiting_clarification`；仍要读取状态和问题文件/Issue 回复，不能把 `0` 当成已完成 |
+
+`watch` 的普通输出只是一行汇总（`Watch completed after N iteration(s), M item(s).`）。要看每个条目发生了什么，用 `watch --json` 读 `processed[].status`（`pending`、`running`、`awaiting_clarification`、`blocked`、`succeeded`、`failed`），或者读 runner 状态目录下的运行状态文件（默认 `.copilot-deliver/state/`）。汇总行和 `0` 退出码都说明不了单个条目的结果。
 
 ### Stage 3：拿证据，只读验证
 
 这一阶段把实现整理成一份确定的证据清单，按 AC 的证据模式分开看：`ui` 任务看 Playwright 测试、截图哈希（screenshot hash）和无障碍（axe）结果；`logic` 任务看完整标题里包含 `AC-n` 的通过的单测/组件测试和覆盖率报告。每条 AC 都对应它的测试/产物、证据模式和状态。清单里还会记下 spec 的 SHA-256（`specSha256`），这样 `copilot-deliver evidence --check` 就能证明交付的 spec 就是产出这批证据时的那一份。然后交给一个**全新上下文**、**只读**的验证者（verifier）来审 diff 和证据。
+
+真正算数的是每条 AC 自己的状态：`verified`、`failed` 还是 `unverified`。`ui` 类 AC 需要 Playwright 测试、截图哈希和 axe 结果；如果这次运行压根没产出 Playwright 输出，这条 AC 会是 `unverified`（没有对应的测试）或 `failed`（截图缺失、axe 结果读不出来、或报告了违规），不会悄悄算通过。VS Code Agent UI 里验收测试就在你眼前跑，缺截图或缺 axe 附件你马上能看见；无头的 CLI 运行可能带着缺项结束还照样打印汇总，所以要读清单里每条 AC 的状态，而不是那行汇总。
 
 在 VS Code Agent UI 里，实现会停在 `Pending read-only verifier`，由你手动交接，并在模型选择器里核对验证者用的是和实现者不同的模型；在本地自动 Runner 里，验证会话会自动起，具体模型检查见下一节。
 
@@ -82,11 +86,13 @@ Agent 每次只写能让失败测试变绿的最小改动，然后跑验证和�
 | | VS Code Agent UI（`vscode-ui`） | 本地自动 Runner（`vscode-agent` / `copilot-cli`） |
 | --- | --- | --- |
 | 入口 | 选择 `deliver`，运行 `/deliver docs/specs/order-export.md` | `copilot-deliver run docs/specs/order-export.md` 或 `watch` |
-| 工作区 | 当前 checkout 与分支 | `.copilot-deliver/worktrees/` 下的隔离 worktree |
+| 工作区 | 当前 checkout 与分支 | `.copilot-deliver/worktrees/` 下的隔离 worktree：从当前分支（detached HEAD 时从当前提交）创建，已存在则复用 |
 | 模型配置 | 在 UI 为验证者选不同模型，交接后核对当前模型 | 配置两个不同的模型；`copilot-cli` 显式传 `--model`，`vscode-agent` 需在界面核对 |
 | 交接 | 人工启动 `/deliver` 并确认验证交接 | `code chat` 调度阶段；验证器使用全新会话 |
 
 简单说：UI 模式是你坐在 VS Code 里点按钮、手动交接验证；Auto-Runner 是命令行自动跑、自动交接，适合挂后台。两种模式流程和门禁一样，只是「谁按按钮」的区别。
+
+自动 Runner 有两点要先知道。它**不会**帮你安装项目依赖和浏览器：运行前自己装好依赖（包括 Playwright 浏览器），否则验证和证据阶段会因为缺工具而失败。Stage 2 跑的是 copilot-deliver 自带的审计，对着基线做检查，**不会**调用仓库自带的包装脚本；所以像 demo 那样自带审计门禁的仓库，把它留在自己的 CI 里跑。
 
 ## 先给个时间预期
 

@@ -1,0 +1,19 @@
+---
+interface Props {
+  lang: 'en' | 'zh';
+}
+
+const { lang } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const homeHref = `${base}/${lang}/`;
+---
+
+<header class="site-header">
+  <a class="site-title" href={homeHref}>copilot-deliver Guide</a>
+  <a
+    class="site-upstream"
+    href="https://github.com/Torres7707/copilot-deliver"
+  >
+    {lang === 'zh' ? '上游仓库' : 'Upstream repository'}
+  </a>
+</header>

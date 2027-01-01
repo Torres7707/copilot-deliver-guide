@@ -1,0 +1,100 @@
+---
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+
+const SUPPORTED_LANGS = ['en', 'zh'] as const;
+type Lang = (typeof SUPPORTED_LANGS)[number];
+
+function isSupportedLang(value: string): value is Lang {
+  return (SUPPORTED_LANGS as readonly string[]).includes(value);
+}
+
+function parseEntryId(id: string): { lang: Lang; slug: string } {
+  const withoutExt = id.replace(/\.md$/, '');
+  const [lang, ...rest] = withoutExt.split('/');
+  if (!lang || !isSupportedLang(lang)) {
+    throw new Error(`Unsupported language prefix in content entry id: ${id}`);
+  }
+  return { lang, slug: rest.join('/') };
+}
+
+interface Props {
+  entry: CollectionEntry<'docs'>;
+}
+
+export async function getStaticPaths() {
+  const isSupported = (value: string | undefined): value is Lang =>
+    value === 'en' || value === 'zh';
+  const entries = await getCollection('docs');
+
+  return entries
+    .filter((entry) => {
+      const prefix = entry.id.split('/')[0];
+      return isSupported(prefix);
+    })
+    .map((entry) => {
+      const withoutExt = entry.id.replace(/\.md$/, '');
+      const [lang, ...rest] = withoutExt.split('/');
+      if (!lang || !isSupported(lang)) {
+        throw new Error(`Unsupported language prefix in content entry id: ${entry.id}`);
+      }
+      const slug = rest.join('/');
+      return {
+        params: { lang, slug },
+        props: { entry },
+      };
+    });
+}
+
+const { entry } = Astro.props;
+const langParam = Astro.params.lang;
+if (!langParam || !isSupportedLang(langParam)) {
+  throw new Error(`Unsupported language: ${langParam}`);
+}
+const lang: Lang = langParam;
+const otherLang: Lang = lang === 'en' ? 'zh' : 'en';
+const { slug } = parseEntryId(entry.id);
+
+const allEntries = (await getCollection('docs')).filter((item) =>
+  isSupportedLang(item.id.split('/')[0] ?? '')
+);
+
+const chapters = allEntries
+  .map((item) => ({ entry: item, ...parseEntryId(item.id) }))
+  .filter((item) => item.lang === lang)
+  .map((item) => ({
+    slug: item.slug,
+    title: item.entry.data.title,
+    order: item.entry.data.order,
+    chapter: item.entry.data.chapter,
+  }))
+  .sort((a, b) => a.order - b.order);
+
+const otherEntries = allEntries
+  .map((item) => ({ entry: item, ...parseEntryId(item.id) }))
+  .filter((item) => item.lang === otherLang);
+
+const counterpart =
+  otherEntries.find(
+    (item) => item.slug === slug && item.entry.data.order === entry.data.order
+  ) ?? otherEntries.find((item) => item.entry.data.order === entry.data.order);
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const altHref = counterpart
+  ? `${base}/${otherLang}/${counterpart.slug}/`
+  : `${base}/${otherLang}/`;
+
+const { Content } = await render(entry);
+---
+
+<DocsLayout
+  lang={lang}
+  title={entry.data.title}
+  description={entry.data.description}
+  chapters={chapters}
+  currentSlug={slug}
+  otherLang={otherLang}
+  altHref={altHref}
+>
+  <Content />
+</DocsLayout>

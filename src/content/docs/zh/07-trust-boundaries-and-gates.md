@@ -32,9 +32,9 @@ chapter: trust-boundaries
 
 Stage 3 在全新上下文里跑，只有只读工具，模型也和实现者不是一个。验证者没有写入、编辑或 shell 权限，实现者也不能自验或把验证交给会继承自己模型的子 agent。
 
-用 `vscode-agent` 驱动时，Runner 在 Stage 3 之前还会拿基线校验 `.github/agents/deliver-verifier.agent.md`：必须声明 `strict-tools-list: true`、只读 `tools`（只能是 `read`、`search`）和 `model-policy: required`。验证者 agent 故意不写死 `model:`；如果哪天写了，也必须和实现模型不同。因为不钉模型 ID，跨模型保证就落到了你在界面里的交接选择（或无头模式里的 `runner.verifierModel`）上。
+只在 `vscode-agent` 驱动下，这个 profile 检查发生在 Stage 3 内部：确定性证据检查通过之后、调用验证者之前，Runner 会拿基线校验 `.github/agents/deliver-verifier.agent.md`。文件必须声明 `strict-tools-list: true`、只读 `tools`（只能是 `read`、`search`）和 `model-policy: required`。验证者 agent 故意不写死 `model:`；如果哪天写了，也必须和实现模型不同。这个检查只针对 agent 配置文件，不代表 VS Code 里实际选中的模型，所以交接时仍要在界面里确认不同的模型（见第 4 节）。
 
-**对你意味着什么：** UI 模式交接时必须选一个不同的模型；无头模式里 `runner.verifierModel` 必须和 `runner.implementerModel` 不同。别用 `runSubagent` 或 Autopilot 做验证，那会继承实现者的模型，悄悄把跨模型检查废掉。
+**对你意味着什么：** UI 模式交接时必须选一个不同的模型；无头模式里要把 `runner.verifierModel` 和 `runner.implementerModel` 都配好且互不相同，预检才会通过，但在 `vscode-agent` 下配置本身不会切换模型——只有 `copilot-cli` 会传 `--model`。别用 `runSubagent` 或 Autopilot 做验证，那会继承实现者的模型，悄悄把跨模型检查废掉。
 
 ## 4. 不内置模型 ID：配置校验和实际用的模型是两回事
 
@@ -45,6 +45,8 @@ copilot-deliver 不写死模型名。可用模型因用户、提供商、订阅�
 - `runner.implementerModel` 或 `runner.verifierModel` 缺失/为空：在 Stage 0 之前抛 `ConfigError`。
 - 两个值去掉首尾空格、忽略大小写后相同：在 Stage 0 之前抛 `TrustBoundaryError`。
 - 这个预检对 `copilot-deliver run` 和 `watch` 的每种驱动（包括 mock）都生效，`--dry-run` 也一样。mock 驱动同样要求配好两套模型（而且不会真的推送或发评论）。
+
+这些预检只校验配置值，不能证明 VS Code 聊天里实际选了哪个模型。
 
 ### 配好的模型实际怎么传给 agent
 
@@ -61,11 +63,11 @@ copilot-deliver 不写死模型名。可用模型因用户、提供商、订阅�
 
 `copilot-deliver doctor` 会报告 `runner-models` 配置状态，但 `doctor` 或配置校验通过，都不等于界面里真的切了模型。
 
-**对你意味着什么：** 从你自己可用的模型目录里选；UI 模式要在界面里确认切换。两个选择缺了或者配成一样，无头运行会很快失败，而不是默默退回同一个模型。
+**对你意味着什么：** 从你自己可用的模型目录里选；UI 模式要在界面里确认切换。两个选择缺了或者配成一样，无头运行会很快失败，而不是默默退回同一个模型；`copilot-cli` 会把配置值通过 `--model` 传下去，而 `vscode-agent` 预检通过不等于界面里的模型真的换了。
 
 ## 5. PreToolUse 强制执行是确定的
 
-`PreToolUse` 钩子用引号感知的 shell 解析器（quote-aware shell parser）和审计过的白名单（allow-list）来执行受保护路径、密钥文件读取和危险命令策略，**不是**让 LLM 去判断命令看起来安不安全。拒绝发生在工具执行之前，拒绝时退出码是 `2`，钩子输入格式不对也会 fail-closed。对受保护路径的纯 git 读取只要每一段命令都是只读就放行；修改类操作、`git push`、强制/硬重置、`.env*` 读取（`.env.example` 除外）以及写进仓库的重定向依然拒绝。
+`PreToolUse` 钩子用引号感知的 shell 解析器（quote-aware shell parser）和审计过的白名单（allow-list）来执行受保护路径、密钥文件读取和危险命令策略，**不是**让 LLM 去判断命令看起来安不安全。拒绝发生在工具执行之前，拒绝时退出码是 `2`，钩子输入格式不对也会 fail-closed。对受保护路径的纯 git 读取只要每一段命令都是只读就放行；修改类操作、`git push`、强制/硬重置、`.env*` 读取（`.env.example` 除外）以及写进仓库或受保护路径的重定向会被拒绝。把只读命令的输出重定向到仓库外（比如 `/tmp`）是允许的；新建/追加 `tests/e2e/` 新测试文件的小例外下面单独讲。
 
 **对你意味着什么：** 策略不靠 Agent 的善意，也不靠解析自然语言。安全的只读命令按已知模式放行；对受保护路径的修改和危险 git 操作会在执行前被拒绝。
 
@@ -103,9 +105,9 @@ copilot-deliver 不写死模型名。可用模型因用户、提供商、订阅�
 
 ### 测试保护、新 E2E 测试和跳过测试的禁令
 
-- **既有测试受保护。** 基线里已经存在的测试文件不能改、不能削弱、不能删、不能改名或移动。钩子会拦这些修改，`audit` 会报反作弊错误，比如 `test-file-deleted`、`test-cases-decreased`、`test-skips-increased`、`test-only-present`、`test-todo-increased`、`test-assertions-decreased`、`suppression-comments-increased`。
+- **既有验收测试不能削弱。** 不要去改现有测试来削弱断言、跳过用例、删用例，也不要把测试文件删掉或改名挪走。钩子的硬保护只覆盖匹配 `protectedPaths` 的路径（比如默认配置里的 `tests/e2e/`）；不在 `protectedPaths` 里的测试文件，编辑时不会被钩子自动拦，但 `audit` 仍然会检查所有变更的测试文件并报反作弊错误，比如 `test-file-deleted`、`test-cases-decreased`、`test-skips-increased`、`test-only-present`、`test-todo-increased`、`test-assertions-decreased`、`suppression-comments-increased`。
 - **配置削弱也会被拦。** 放松 `tsconfig` 严格度、削弱或关掉 ESLint 规则、扩大 ESLint ignore、加测试重试次数、降低或删掉覆盖率阈值、关掉覆盖率、开 `passWithNoTests`、删改关键 `package.json` 脚本，都会被判为反作弊。
-- **新 E2E 测试可以在限制内迭代。** 相对交付基线还不存在的 `tests/e2e/` 测试文件，实现期间可以创建并反复编辑：先落盘，再 `git add tests/e2e/order-export.spec.ts`（文件还不存在时可以用 `git add --dry-run` 探测；真正 `git add` 要求文件已经在盘上）。shell 重定向（`>` / `>>`，含带引号的 heredoc）也只能创建或追加这类新测试文件。要享受 `protected-path-modified` 豁免，文件必须是新添加（状态 `A`）、位于 `tests/e2e/` 且是测试文件，并且匹配它的每一条 `protectedPaths` 规则都是 E2E 目录规则（`tests/e2e` 或 `tests/e2e/**`）。如果你还保护了更宽的目录（比如 `tests/`），新加的 E2E 测试按设计仍会被拦。基线已有测试、删除、改名/移动、非测试文件和符号链接依然严格禁止；新 E2E 文件照样会过 AST 检查，看有没有 skip、focus、todo 和抑制注释。
+- **新 E2E 测试可以在限制内迭代。** 相对交付基线还不存在的 `tests/e2e/` 测试文件，实现期间可以创建并反复编辑：先落盘，再 `git add tests/e2e/order-export.spec.ts`（文件还不存在时可以用 `git add --dry-run` 探测；真正 `git add` 要求文件已经在盘上）。shell 重定向（`>` / `>>`，含带引号的 heredoc）也只能创建或追加这类新测试文件。要享受 `protected-path-modified` 豁免，文件必须是新添加（状态 `A`）、位于 `tests/e2e/` 且是测试文件，并且匹配它的每一条 `protectedPaths` 规则都是 E2E 目录规则（`tests/e2e` 或 `tests/e2e/**`）。如果你还保护了更宽的目录（比如 `tests/`），新加的 E2E 测试按设计仍会被拦。受保护路径里基线已有的测试仍严格禁止编辑/删除/改名/移动，新 E2E 文件照样会过 AST 检查，看有没有 skip、focus、todo 和抑制注释；不在 `protectedPaths` 里的测试靠 `audit` 的测试指标兜底，而不是钩子硬拦。
 - **跳过测试是禁令。** 不要加 `.skip`、`.fixme`、`.only`、`.todo`，不要削弱断言，也不要在配置命令里用 `--passWithNoTests`、`|| true`、`--no-verify`。CI 里 `verify` 会拒绝 `SKIP_*` / `NO_VERIFY` / `HUSKY=0` 绕过变量，跑了零条测试也直接失败。
 
 ### 订单导出示例里的证据模式

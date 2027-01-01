@@ -46,51 +46,60 @@ Exit codes depend on the command. Do not read a `0` from `run` as success withou
 | `verify` or native `audit` fails | `1` (`0` on pass). Read the `--json` report (`ok`, failed stage, findings). |
 | `checkpoint --status failed` and the same normalized error fingerprint reaches `runner.maxRepairRounds` (default **3**) consecutively, or `--status contract_conflict` | `3`. `BLOCKED.md` is written and the state becomes `blocked`. |
 | Other `checkpoint` outcomes (`clear`, `needs_clarification`, `done`, `blocked`, or `failed` below the limit) | `0`. Read the checkpoint file and, for runs, the run `status`. |
-| `run` is blocked or failed (including the Stage 2 cumulative limit or a Stage 3 verification failure) | `1`. `BLOCKED.md` is written in the delivery worktree and a draft `[BLOCKED]` PR is opened. |
+| `run` blocks through the auto-runner's normal blocker flow (Stage 2 consecutive/cumulative limit, contract conflict, Stage 3 verification failure) | `1`. `BLOCKED.md` is written in the delivery worktree, and the runner commits/pushes when applicable and attempts to open a draft `[BLOCKED]` PR (simulated in mock mode). Other failures such as config/model pre-flight errors, `--dry-run`, or invocation errors can exit `1` without writing `BLOCKED.md` or opening a PR. |
 | `run` is waiting for clarification | Can be `0`. Read `status` (`awaiting_clarification`) instead of treating exit `0` as done. |
 | `watch` processed at least one failed item | `1` (`0` only when every processed item is `ok`). |
 
 Checkpoint statuses and payloads:
 
 - `clear` and `done` record progress; `clear` and `done` reset the stored error fingerprint for an existing run. For example: `copilot-deliver checkpoint --run feat-order-export --stage 0 --status clear --summary "Spec is clear" --spec docs/specs/order-export.md`.
-- `needs_clarification` requires a non-empty questions array. Pass a JSON array with `--questions-json` (for example `[{"id":"q-403","question":"When GET /api/orders returns 403, what should the page do?","options":[{"label":"Hide summary and export","value":"hide","recommended":true},{"label":"Render an empty summary and disable export","value":"empty"}]}]`) or point `--questions-file` at a file containing that array. A missing or malformed array fails with `ConfigError`.
+- `needs_clarification` requires a non-empty questions array. Pass a JSON array with `--questions-json` (for example `[{"id":"q-403","question":"When GET /api/orders returns 403, what should the page do?","options":[{"label":"Hide summary and export","value":"hide","recommended":true},{"label":"Render an empty summary and disable export","value":"empty"}]}]`) or point `--questions-file` at a file containing that array.
 - `contract_conflict` uses `--reason` and always writes `BLOCKED.md` and exits `3`.
 - `failed` uses `--error` or `--error-file`; it tracks the normalized fingerprint and exits `3` only when the same fingerprint reaches the limit.
 - `blocked` records a blocker without tripping the standalone breaker by itself.
 
-Run statuses are `pending`, `running`, `awaiting_clarification`, `blocked`, `succeeded`, and `failed`. The `--json` output of `run` includes `status` and `state.runId` (plus `state.questions` when clarification is pending), and the auto-runner persists state under `.copilot-deliver/state/` (for example `.copilot-deliver/state/feat-order-export.json`).
+Run statuses are `pending`, `running`, `awaiting_clarification`, `blocked`, `succeeded`, and `failed`. The `--json` output of `run` includes `status` and `state.runId` (plus `state.questions` when clarification is pending), and the auto-runner persists state under `.copilot-deliver/state/` (for example `.copilot-deliver/state/order-export-m3x9k2-a1b2c3.json`). A standalone UI `checkpoint` call does not necessarily create a state file.
 
 **Two different repair limits:** the standalone `checkpoint` breaker uses consecutive identical failures (`runner.maxRepairRounds`, default 3; allowed range 1–10). Stage 2 in the auto-runner also has a cumulative limit of `maxRepairRounds × 2` repair rounds (default **6**). When the cumulative limit is reached, the auto-runner blocks the run and `run` exits `1`; it is not the checkpoint `3` path.
 
 ## When exit code 3 is returned, or a run blocks with BLOCKED.md
 
-This is the circuit breaker. For the standalone `checkpoint` command, exit code `3` means the same normalized error fingerprint repeated `runner.maxRepairRounds` times (default **3**), or a frozen-contract conflict was recorded. `BLOCKED.md` is written at the repository root (or in the delivery worktree for an auto-runner run), committed to the delivery branch when applicable, and the checkpoint command exits with code `3`. In the auto-runner a blocker goes through the same report, but the `run` command itself exits `1`.
+This is the circuit breaker. For the standalone `checkpoint` command, exit code `3` means the same normalized error fingerprint repeated `runner.maxRepairRounds` times (default **3**), or a frozen-contract conflict was recorded. `BLOCKED.md` is written at the repository root (or in the delivery worktree for an auto-runner run), committed to the delivery branch when applicable, and the checkpoint command exits with code `3`. In the auto-runner a blocker goes through the same report, but the `run` command itself exits `1`. Only blockers routed through the auto-runner's normal blocker flow write `BLOCKED.md` and attempt the draft `[BLOCKED]` PR; config/model pre-flight errors (`ConfigError`, `TrustBoundaryError`), `--dry-run` previews, or other failures outside that flow can exit `1` without creating `BLOCKED.md` or a PR—check the error and `status` first.
 
 What to do:
 
 1. **Stop the automated loop.** Do not keep retrying the same prompt; it will trip again with the same fingerprint. Do not continue automatically after exit code `3` or a blocked run.
 2. **Read `BLOCKED.md`.** It records the stage, the problem type, the error output, attempted repair rounds, impacted acceptance criteria, and two decision options for a human.
 3. **Bring in a human decision.** Choose a direction from the options, or decide the spec or contract needs a deliberate change. Changes to a frozen contract require human approval.
-4. **Change the approach.** Check whether the error output points at a missing requirement, a mismatch between spec and contract, or an environment problem. Fix the root cause rather than repeating the same instructions.
+4. **Change the approach.** Check whether the error output points at a missing requirement, a mismatch between spec and contract, or an environment problem. Fix the root cause rather than repeating the same instructions, then re-run the gates including the audit: in a standard `init` project use `./scripts/verify.sh` (audit first, then verify); in the demo run `copilot-deliver verify --json` and `node scripts/audit-gate.mjs` as two separate gates.
 5. **Make the task smaller if needed.** Split the spec into smaller acceptance criteria or a smaller feature and deliver them in separate runs. Small, verifiable increments rarely reach the breaker.
 
 Raising `runner.maxRepairRounds` (allowed range 1–10) is not a substitute for understanding the failure; it only delays the same stop.
 
-In the auto-runner, a blocker also appears as a draft `[BLOCKED]` pull request. Review the draft branch and `BLOCKED.md`, then continue deliberately. In VS Code Agent UI, the agent stops and asks how to proceed.
+When the auto-runner escalates a blocker through its normal flow, it also attempts a draft `[BLOCKED]` pull request (simulated in mock mode). Review the draft branch and `BLOCKED.md`, then continue deliberately. In VS Code Agent UI, the agent stops and asks how to proceed.
 
 ## Three dispositions: clarification, contract conflict, verification failure
 
-The examples below use the running spec `docs/specs/order-export.md` and assume the run ID `feat-order-export` (a manual/UI-style ID). The auto-runner generates its own ID (for example `order-export-...`); read `state.runId` from the `--json` output and use that value when you resume. In the demo repository `docs/specs/order-export.md` already exists; do not overwrite it. Its client work is based on `GET /api/orders`, and its Error state says that a 403 does not render the summary or the export control.
+The examples below use the running spec `docs/specs/order-export.md`. UI/manual checkpoint examples use the hand-written run ID `feat-order-export`. The auto-runner generates its own real run ID, for example `order-export-m3x9k2-a1b2c3`; read `state.runId` from its `--json` output and use that value for `--resume`—do not reuse the hand-written UI ID. In the demo repository `docs/specs/order-export.md` already exists; do not overwrite it. Its client work is based on `GET /api/orders`, and its Error state says that a 403 does not render the summary or the export control.
 
 ### 1. Waiting for clarification (not a failure)
 
-Start or inspect a run with JSON output so you can read the run ID and status:
+**Auto-runner mode: `run --json` starts a delivery and prints that delivery's result.** It is not a way to inspect an earlier run, and the CLI has no separate "show status" command — to look at a run that already exists, read its state file under `.copilot-deliver/state/`.
 
 ```sh
 copilot-deliver run docs/specs/order-export.md --json
 ```
 
-The result can report `"status": "awaiting_clarification"` while the command exits `0`. Read `state.runId` and `state.questions` from the JSON. For a local spec run the questions are also written to `.copilot-deliver/state/feat-order-export-questions.md`; for an issue run they are posted as an issue comment. In UI mode, the agent records the same state and questions with `checkpoint`:
+The result can report `"status": "awaiting_clarification"` while the command exits `0`. Read `state.runId` and `state.questions` from the JSON. For a local spec run the questions are also written next to the state file, named after the real run ID (for example `.copilot-deliver/state/order-export-m3x9k2-a1b2c3-questions.md`); for an issue run they are posted as an issue comment. Resume that run with the run ID from the JSON output:
+
+```sh
+copilot-deliver run docs/specs/order-export.md --resume order-export-m3x9k2-a1b2c3 \
+  --answer "When GET /api/orders returns 403, do not render the summary or export; that matches the spec's Error state."
+```
+
+`--resume` needs a state file for that run ID, so it only works with the run ID the auto-runner actually generated. A hand-written ID such as `feat-order-export` has no state file unless an auto-runner run created one.
+
+**UI/manual mode: the agent answers in the chat.** Here the agent records the same state and questions with `checkpoint`:
 
 ```sh
 copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clarification \
@@ -99,14 +108,11 @@ copilot-deliver checkpoint --run feat-order-export --stage 0 --status needs_clar
   --spec docs/specs/order-export.md
 ```
 
-Illustrative example (assumed situation, not an existing requirement in the demo spec): Stage 0 asks how the page should handle a `403` from `GET /api/orders`. The question lists mutually exclusive options, a recommendation, and the risk — for example "do not render the summary and export control" (recommended, matching the demo spec's Error state) versus "render an empty summary and disable export". Read the questions, answer the ambiguity, and resume:
+A standalone UI `checkpoint` call does not necessarily create a state file, so there may be no run ID to resume — the agent continues the conversation and answers the question there. Keep the hand-written UI ID for the checkpoint receipt only; never pass it as the `--resume` value of an auto-runner run.
 
-```sh
-copilot-deliver run docs/specs/order-export.md --resume feat-order-export \
-  --answer "When GET /api/orders returns 403, do not render the summary or export; that matches the spec's Error state."
-```
+Illustrative example (assumed situation, not an existing requirement in the demo spec): Stage 0 asks how the page should handle a `403` from `GET /api/orders`. The question lists mutually exclusive options, a recommendation, and the risk — for example "do not render the summary and export control" (recommended, matching the demo spec's Error state) versus "render an empty summary and disable export". Read the questions, answer the ambiguity, and resume the run as shown above.
 
-`--resume` with `--answer` records the answer and re-enters Stage 0 from the start; the prompt includes the previous question and your answer, and Stage 0 can still decide it needs another clarification. For issue-based runs, `watch` auto-resumes clarified issues only from the issue author or from `runner.allowedAnswerAuthors` when configured; other commenters are ignored.
+`--resume` with `--answer` records the answer and re-enters Stage 0 from the start; the prompt includes the previous question and your answer, and Stage 0 can still decide it needs another clarification. For issue-based runs, `watch` auto-resumes clarified issues only from the issue author by default. A non-empty `runner.allowedAnswerAuthors` replaces that default: only replies from the listed authors are accepted, and the issue author is no longer accepted unless they are on the list too. Replies from everyone else are ignored.
 
 ### 2. Frozen contract conflict
 
@@ -136,7 +142,7 @@ The first failure below the limit exits `0` and records the fingerprint and atte
 
 In Stage 3, a failed deterministic evidence check, a failed verifier invocation, or a verifier returning `CHANGES_REQUESTED` becomes a `verification-error` blocker: `BLOCKED.md` in the worktree, a blocked draft `[BLOCKED]` PR, and `run` exiting `1`. A verifier verdict of `UNKNOWN` does not open a formal PR: the runner opens a draft PR marked `Awaiting human verifier sign-off`. Even when the run prints success, check the Draft PR's verification conclusion; if the machine-readable `Verdict: APPROVE` is missing, a human must confirm the result before treating the delivery as verified.
 
-After fixing the root cause, re-run the gates (`copilot-deliver verify`, and in the demo `node scripts/audit-gate.mjs`), regenerate the evidence bound to the new commit, and hand off to a new read-only verifier on a different model. Re-running the gates after a fix is usually a matter of tens of seconds to a few minutes for a small app, depending on your test suite (experience-based estimate).
+After fixing the root cause, re-run the gates, and include the audit: in a standard `init` project run `./scripts/verify.sh`, which runs `copilot-deliver audit` first and then `copilot-deliver verify`; in the demo run the two gates separately — `copilot-deliver verify --json` plus `node scripts/audit-gate.mjs`, the demo's one official audit entry point. Then regenerate the evidence bound to the new commit and hand off to a new read-only verifier on a different model. Re-running the gates after a fix is usually a matter of tens of seconds to a few minutes for a small app, depending on your test suite (experience-based estimate).
 
 ## Where logs live and how logging is controlled
 
@@ -168,11 +174,11 @@ Logs are redacted before they are written. Inspect them with `copilot-deliver lo
 | `audit` fails on `.github/`, `scripts/verify.sh`, or `tests/e2e/` | Distinguish anti-cheat from governance findings. On a first delivery use `--bootstrap`; in the demo run `node scripts/audit-gate.mjs` (governance-only findings are reported, not fatal). Newly added `tests/e2e/` tests are exempt from `protected-path-modified` only under the conditions in [Trust Boundaries & Gates](/copilot-deliver-guide/en/07-trust-boundaries-and-gates/). Do not stack a second audit with another base. |
 | `verify` fails with zero tests or a forbidden pattern | Remove `--passWithNoTests`, `\|\| true`, and `--no-verify`; in CI remove `SKIP_TESTS`, `SKIP_E2E`, `SKIP_LINT`, `SKIP_VERIFY`, `SKIP_TYPECHECK`, `NO_VERIFY`, and `HUSKY=0`; fix the test command so it actually runs tests. Never skip tests to pass the gate. |
 | Verifier reports `UNVERIFIED` or a Draft PR awaits sign-off | Check each AC's test and evidence in the manifest, regenerate evidence after fixing, and run a fresh verifier on a different model. Check the Draft PR's verification conclusion even if `run` reported success. |
-| Hook or CLI actions behave oddly on an untrusted folder | Grant Workspace Trust in VS Code and rerun `copilot-deliver doctor` |
+| Hook or CLI actions behave oddly on an untrusted folder | First confirm the folder really comes from a source you trust. Only then grant Workspace Trust in VS Code and rerun `copilot-deliver doctor` |
 
 ### Before you run `init --force`
 
-`--force` overwrites every existing managed file with a fresh template. That includes `.copilot-deliver.json` (so your model settings, waivers, protected paths, and runner options are reset), `.github/hooks/hooks.json`, the generated agents, instructions, skills, and prompts, `.github/workflows/copilot-deliver-ci.yml`, `.github/CODEOWNERS`, `docs/specs/_template.md`, `docs/feature-map.md`, and `scripts/verify.sh`. It preserves your existing `.vscode/settings.json` (writing recommended safe settings to `.vscode/settings.copilot-deliver.recommended.json` instead), merges `.gitignore`, and refreshes only the fenced copilot-deliver block inside `.github/copilot-instructions.md` while keeping surrounding content. Preview the plan with `copilot-deliver init --dry-run` and commit or back up local customizations before using `--force`. `init` also requires a `package.json` in the target directory.
+`--force` overwrites every existing managed file with a fresh template. That includes `.copilot-deliver.json` (so your model settings, waivers, protected paths, and runner options are reset), `.github/hooks/hooks.json`, the generated agents, instructions, skills, and prompts, `.github/workflows/copilot-deliver-ci.yml`, `.github/CODEOWNERS`, `docs/specs/_template.md`, `docs/feature-map.md`, and `scripts/verify.sh`. It preserves your existing `.vscode/settings.json` (writing recommended safe settings to `.vscode/settings.copilot-deliver.recommended.json` instead), merges `.gitignore`, and refreshes only the fenced copilot-deliver block inside `.github/copilot-instructions.md` while keeping surrounding content. Preview the forced overwrite plan with `copilot-deliver init --force --dry-run --json` (it plans the overwrite without writing any file) and commit or back up local customizations before using `--force`. `init` also requires a `package.json` in the target directory.
 
 ## Wrap-up
 
